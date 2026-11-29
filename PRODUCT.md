@@ -41,6 +41,10 @@ running a script, not a mass-market installer audience.
 - 15 configurable hotkeys, all Ctrl+Alt based, plus four preset slots.
 - A frame lock exists, and is honest about its limits: it puts a moved window
   back rather than preventing the move.
+- Nudging is a setting, not a constant: one arrow press moves the player by a
+  user-chosen 1-100 pixels, and Shift multiplies that by ten. The default stays at
+  one because the point of a nudge is a correction smaller than the pointer can
+  make; the larger steps exist for crossing a gap without a hundred presses.
 - Snapping measures the monitor, not the work area, so "flush to the bottom"
   means the bottom of the screen even with a taskbar on it.
 - A snapped edge is set two physical pixels past the screen. Chromium paints two

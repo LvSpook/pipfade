@@ -3,6 +3,25 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.2
+
+The nudge step is yours to set.
+
+- **Step per arrow press.** `Ctrl+Alt+M` used to move a player one pixel and ten with
+  Shift, hard-coded. There is now a row on the Controls tab that takes anything from
+  one to a hundred pixels, and Shift stays ten presses at once. One is still the
+  default: a nudge is a correction too small for the mouse, and the large sizes are
+  there for the times one press should cross a gap rather than trim an edge.
+- **The status line says what the step is.** Arming the arrows reports both numbers,
+  so there is no guessing whether Shift is going to multiply what is on screen.
+- **Stored like every other setting.** The step lives in the config file, travels with
+  a preset, and is clamped on load, so an old preset without one keeps working and a
+  hand-edited file cannot make one keypress throw a player across the desktop.
+- The row sits between **Snap to edges when moved** and **Apply when a player opens**,
+  in the same column as the switches, with the buttons ending where a switch's pill
+  ends. It is a number with two buttons rather than a text box: the range is small,
+  and typing a two-digit number into a settings window is more work than clicking.
+
 ## What's New in v1.5.1
 
 A remembered size now fits the video it is shown on.
