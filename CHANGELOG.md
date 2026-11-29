@@ -3,6 +3,19 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.4.3
+
+Notes that were true of an older build, and are now true of this one.
+
+- The header comment in `pipfade.ps1` and the note at the point where it picks up
+  already-open players both said the backstop sweep ran every second. It has run
+  every three seconds since the loop was reworked to sit on the message queue
+  instead of waking on a timer. Nothing about the behaviour changed; the comment
+  was just wrong, and is the sort of thing someone reads when they are trying to
+  work out why a player took a moment to be picked up.
+- The project notes said the default opacity was 205 of 255. It is 255 — pipfade
+  leaves a new player exactly as it found it until you choose a level.
+
 ## What's New in v1.4.2
 
 Three things that were quietly wrong, and one that was missing.
