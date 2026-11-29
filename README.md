@@ -158,10 +158,10 @@ The picture reaches the border, too: Chromium draws two pixels of its own chrome
 every edge of a mini player, so a snapped player is placed just past the edge and that
 line falls off-screen. On a scaled display the same two pixels are measured physically,
 so 125% or 150% looks no different from 100%.
-Turn on **Snap to
-edges when moved** on the Controls tab and it happens by itself whenever a player is
-dragged to rest near an edge; a player left in the middle of the screen stays exactly
-where it was put.
+
+Turn on **Snap to edges when moved** on the Controls tab and it happens by itself
+whenever a player is dragged to rest near an edge; a player left in the middle of the
+screen stays exactly where it was put.
 
 ## 🔗 The companion userscript
 
