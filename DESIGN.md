@@ -101,6 +101,12 @@ inherits it at every size.
   two. The bleed is skipped on an edge shared with another monitor, where crossing
   would only move the overhang onto the neighbour, and it is measured in physical
   pixels so a scaled display gets the same two rather than a scaled approximation.
+- A remembered size is stored, but a remembered shape is not. The window is the
+  browser's, and the browser opens a new player at the video's own proportions;
+  applying a saved width and height to a different video is exactly what put black
+  bars around the picture. So the saved area is kept and the sides are solved from
+  the shape the player already has: the number the user set survives, the shape
+  comes from the only thing that actually knows it.
 
 ## Motion
 

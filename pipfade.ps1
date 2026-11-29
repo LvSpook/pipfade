@@ -825,7 +825,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.0'
+$script:Version = '1.5.1'
 
 $script:LatestVersion = $null
 
@@ -1112,25 +1112,43 @@ function Save-Geometry($cfg, [string]$proc, $rect) {
     }
 }
 
-# A remembered size is only worth restoring while it is still the right shape.
-# The window belongs to the browser, and the browser shapes it to the video it
-# is showing: a rect saved from a wide video, applied to a tall one, leaves
-# black bars down the sides. So the position is always fair game and the size is
-# applied only when the two shapes agree to within a couple of percent.
+# A remembered size is re-cut to the player's shape rather than applied as saved.
+# The window belongs to the browser and the browser opens it at the video's own
+# proportions: applying the saved height to a differently shaped video is what
+# put black bars around it. So the saved area is kept and the sides are solved
+# from the shape the browser chose for this video. You get the size you asked
+# for, in the proportions the video actually has.
 function Get-RestoreRect($pip, $g) {
-    $sameShape = $false
-    if ($pip.W -gt 0 -and $pip.H -gt 0 -and $g.W -gt 0 -and $g.H -gt 0) {
-        $was = $g.W / [double]$g.H
-        $now = $pip.W / [double]$pip.H
-        $sameShape = ([Math]::Abs($was - $now) / $now) -le 0.02
+    if ($g.W -le 0 -or $g.H -le 0 -or $pip.W -le 0 -or $pip.H -le 0) {
+        return [pscustomobject]@{ X = [int]$g.X; Y = [int]$g.Y; W = [int]$pip.W; H = [int]$pip.H }
     }
+    $was = $g.W / [double]$g.H
+    $now = $pip.W / [double]$pip.H
+    $sameShape = ([Math]::Abs($was - $now) / $now) -le 0.02
     if ($sameShape) {
         return [pscustomobject]@{ X = [int]$g.X; Y = [int]$g.Y; W = [int]$g.W; H = [int]$g.H }
     }
-    # Keep the shape the player has now, and centre that shape where the saved
-    # one sat: a video that changed proportions still lands on the spot you
-    # left it rather than half a window away from it.
-    $w = [int]$pip.W; $h = [int]$pip.H
+    # A differently shaped video: keep the AREA of the saved rect and solve the
+    # sides from the shape the browser chose. Keeping the width instead makes a
+    # 4:3 video a third taller than the 16:9 one it replaced, which is a jump on
+    # screen the hand did not ask for; keeping the area means the player covers
+    # about as much of the desktop as it did before, in the right proportions.
+    $v = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $area = [double]$g.W * [double]$g.H
+    $h = [int][Math]::Round([Math]::Sqrt($area / $now))
+    $w = [int][Math]::Round($h * $now)
+    # Nothing bigger than the screen it has to live on. A very wide or very tall
+    # video can solve larger than the desktop, so scale it down and re-solve.
+    if ($w -gt $v.Width) {
+        $w = [int]$v.Width
+        $h = [int][Math]::Round($w / $now)
+    }
+    if ($h -gt $v.Height) {
+        $h = [int]$v.Height
+        $w = [int][Math]::Round($h * $now)
+    }
+    # Centre the new shape on the saved rect: a video that changed proportions
+    # still lands on the spot you left it rather than half a window away from it.
     $x = [int]($g.X + ($g.W - $w) / 2)
     $y = [int]($g.Y + ($g.H - $h) / 2)
     # Centring can push a window that grew past the edge the old one sat against,

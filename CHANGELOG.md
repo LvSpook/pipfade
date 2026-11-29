@@ -3,6 +3,26 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.1
+
+A remembered size now fits the video it is shown on.
+
+- **The thin black bar at the top of a mini player is gone.** It was never a stray
+  window or a bad save: Chromium letterboxes the picture when the window's shape
+  does not match the video's, and a remembered width and height from a different
+  video produced exactly that. Brave already opens a new player at the video's own
+  proportions, so the shape is now taken from the player and only the size comes
+  from what you saved.
+- **The size you saved is still the size you get.** The saved area is kept and the
+  sides are solved from the video's shape, so a 600x337 window from a widescreen
+  video comes back around 519x389 for a 4:3 one — the same amount of desktop, in the
+  right proportions. Nothing jumps a third larger, as it did when the first version
+  kept the width instead.
+- **Snapping is unchanged in the new proportions.** A re-shaped player still lands
+  flush against an edge or corner, still with the two-pixel overhang, and still with
+  no drift on a second snap. A player wider than the screen, or taller than it, is
+  clamped so it stays reachable.
+
 ## What's New in v1.5.0
 
 The picture now reaches the edge it is snapped to.

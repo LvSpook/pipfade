@@ -61,6 +61,12 @@ running a script, not a mass-market installer audience.
   emphasis from brightness and weight. It must never compete with the video.
 - Windows only. WinForms + GDI+ drawing; no web UI in the product itself.
 - The hover bar is a per-pixel layered window, so it has no child controls.
+- A remembered size is an area, not a width and a height. The window belongs to
+  the browser, which sizes a new player to the video it is showing; applying a
+  saved height to a differently shaped video is what left black bars around the
+  picture. So the saved area is kept and the sides are solved from the shape the
+  player already has. A player at a different shape covers about as much desktop
+  as before, in the proportions the video actually has.
 
 ## Surfaces in this repository
 
