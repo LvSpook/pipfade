@@ -154,6 +154,10 @@ monitor — and against two sides at once near a corner. It measures the whole s
 "bottom" means the bottom of the picture and not the top of the taskbar: a player
 tucked against the bottom sits on the bottom edge, over the taskbar while it is there.
 The taskbar is an ordinary window and comes back the moment the player moves off it.
+The picture reaches the border, too: Chromium draws two pixels of its own chrome inside
+every edge of a mini player, so a snapped player is placed just past the edge and that
+line falls off-screen. On a scaled display the same two pixels are measured physically,
+so 125% or 150% looks no different from 100%.
 Turn on **Snap to
 edges when moved** on the Controls tab and it happens by itself whenever a player is
 dragged to rest near an edge; a player left in the middle of the screen stays exactly

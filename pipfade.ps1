@@ -95,6 +95,74 @@ namespace PipFade
         // Hiding a player is a ShowWindow call, not a style change: the window
         // keeps its handle, geometry and stream, so showing it again is instant.
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+
+        // At 150% scaling the desktop this process sees is 1707x960 while the
+        // screen is 2560x1440, so a position worked out in these units lands on
+        // a fraction of a real pixel and the compositor rounds it. Asking for
+        // the rects in physical pixels is what makes an edge a real edge: the
+        // -4 is DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, applied to one call
+        // only so nothing else in this process changes its units.
+        [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+        [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+
+        public static bool PhysRect(IntPtr h, out RECT r)
+        {
+            IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            bool ok = GetWindowRect(h, out r);
+            if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+            return ok;
+        }
+
+        public static bool PhysMonitor(IntPtr h, out RECT r)
+        {
+            r = new RECT();
+            IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            bool ok = false;
+            IntPtr mon = MonitorFromWindow(h, 2);   // MONITOR_DEFAULTTONEAREST
+            MONITORINFO mi = new MONITORINFO();
+            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+            if (mon != IntPtr.Zero && GetMonitorInfo(mon, ref mi)) { r = mi.rcMonitor; ok = true; }
+            if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+            return ok;
+        }
+
+        // The whole desktop in physical pixels: all monitors together. A snap
+        // that lands on an edge of one screen in the middle of the desktop has
+        // another screen beside it, and letting the window cross there would
+        // only put the overhang on the neighbour.
+        public static RECT PhysVirtual()
+        {
+            IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            RECT r = new RECT();
+            r.L = GetSystemMetrics(76);   // SM_XVIRTUALSCREEN
+            r.T = GetSystemMetrics(77);   // SM_YVIRTUALSCREEN
+            r.R = r.L + GetSystemMetrics(78);   // SM_CXVIRTUALSCREEN
+            r.B = r.T + GetSystemMetrics(79);   // SM_CYVIRTUALSCREEN
+            if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+            return r;
+        }
+
+        // Physical pixels per desktop pixel: 1.5 at 150%, 1 at 100%. Asked in
+        // the physical-pixel context, because a process that is not DPI aware
+        // is told 96 for a window sitting on a screen that is not at 96.
+        public static double ScaleOf(IntPtr h)
+        {
+            IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            uint dpi = GetDpiForWindow(h);
+            if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+            return dpi == 0 ? 1.0 : dpi / 96.0;
+        }
+
+        // Moves a window using physical pixel coordinates. Snapping has to land
+        // on a whole pixel of the real screen, and dividing a physical position
+        // back into this process's smaller units rounds it off the edge again.
+        public static void MovePhys(IntPtr h, int x, int y, int w, int hgt)
+        {
+            IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            SetWindowPos(h, IntPtr.Zero, x, y, w, hgt, 0x0014);   // NOZORDER | NOACTIVATE
+            if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+        }
         // RegisterHotKey only reports presses, so hold-to-hide has to ask whether
         // the key is still down.
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
@@ -757,7 +825,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.4.3'
+$script:Version = '1.5.0'
 
 $script:LatestVersion = $null
 
@@ -1101,6 +1169,17 @@ function Restore-Geometry($cfg, $pip) {
         return $false
     }
     [PipFade.Finder]::Move($pip.Handle, $r.X, $r.Y, $r.W, $r.H)
+    # A saved position sitting against an edge was recorded from the on-screen
+    # rect, which reads two pixels shy of the border because that is where the
+    # picture starts inside the window. Putting it back there and stopping would
+    # undo the overhang that makes the edge look flush, so a restored player that
+    # belongs on an edge is snapped to it again. Only one already at an edge is
+    # touched: no fallback, so a remembered mid-screen position stays put.
+    $back = [PipFade.Finder]::Describe($pip.Handle)
+    if ($back) {
+        $edge = Get-SnapRect $back 80 $false
+        if ($edge) { Set-PlayerRect $back $edge }
+    }
     return $true
 }
 
@@ -4431,72 +4510,142 @@ function Get-SnapRect {
     param($Player, [int]$Reach = 80, [bool]$Fallback = $true)
 
     $p = $Player
-    $mi = New-Object PipFade.Win+MONITORINFO
-    $mi.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($mi)
-    $mon = [PipFade.Win]::MonitorFromWindow($p.Handle, 2)  # MONITOR_DEFAULTTONEAREST
+
+    # All of this is worked out in physical pixels. At 150% scaling this process
+    # sees a 1707x960 desktop on a 2560x1440 screen, so a position worked out in
+    # those units is one and a half real pixels per unit and an edge lands on a
+    # fraction. The compositor then rounds it and leaves a hairline of whatever
+    # is behind the window along that edge. A physical edge is the only kind
+    # that can be landed on exactly.
+    $cur = $null
+    $phys = New-Object PipFade.Win+RECT
+    if ([PipFade.Win]::PhysRect($p.Handle, [ref]$phys)) { $cur = $phys }
+
+    # Physical pixels per unit this process thinks in. Measured by comparing the
+    # same window's two widths rather than asked of GetDpiForWindow: that call
+    # answers for the window's own DPI awareness, so a window that is not aware
+    # reports 96 while the screen it sits on is at 150%.
+    $scale = 1.0
+    if ($cur -and $p.W -gt 0) {
+        $scale = ($cur.R - $cur.L) / [double]$p.W
+    } elseif ($p.Handle -ne [IntPtr]::Zero) {
+        $scale = [PipFade.Win]::ScaleOf($p.Handle)
+    }
+    if ($scale -le 0) { $scale = 1.0 }
+
     $w = $null
-    if ($mon -ne [IntPtr]::Zero -and [PipFade.Win]::GetMonitorInfo($mon, [ref]$mi)) {
+    $monRect = New-Object PipFade.Win+RECT
+    if ([PipFade.Win]::PhysMonitor($p.Handle, [ref]$monRect)) {
         # The whole screen, not the work area: a player is a video, and a video
         # against the bottom edge should sit on the bottom edge. Stopping at the
         # top of the taskbar leaves a strip of desktop under the picture, which
         # is worse than the taskbar being covered while the player is there. The
         # taskbar is an ordinary window and comes back as soon as the player
         # moves off it.
-        $w = $mi.rcMonitor
-    } else {
+        $w = [pscustomobject]@{ L = $monRect.L; T = $monRect.T; R = $monRect.R; B = $monRect.B }
+    } elseif ($cur) {
         # The window handle was not good enough to ask about, but the rect it
         # reported still says which screen it is on. Falling back to the square
         # it occupies keeps snapping working on a player that is mid-transition,
         # when its handle briefly belongs to no monitor.
-        $cx = $p.X + [int]($p.W / 2)
-        $cy = $p.Y + [int]($p.H / 2)
+        $cx = [int](($cur.L + $cur.R) / 2)
+        $cy = [int](($cur.T + $cur.B) / 2)
         $scr = [System.Windows.Forms.Screen]::FromPoint([System.Drawing.Point]::new($cx, $cy))
         if (-not $scr) {
             if ($Fallback -and $script:Panel) { $script:Panel.SetStatus('could not read the screen', $true) }
             return $null
         }
+        # Screen reports the same virtualised units as everything else here, so
+        # the four edges are scaled up to physical to match the rect above.
         $wa = $scr.Bounds
-        $w = [pscustomobject]@{ L = $wa.Left; T = $wa.Top; R = $wa.Right; B = $wa.Bottom }
+        $w = [pscustomobject]@{
+            L = [int][Math]::Round($wa.Left * $scale)
+            T = [int][Math]::Round($wa.Top * $scale)
+            R = [int][Math]::Round($wa.Right * $scale)
+            B = [int][Math]::Round($wa.Bottom * $scale)
+        }
+    } else {
+        return $null
     }
-    $left = $p.X - $w.L
-    $right = $w.R - ($p.X + $p.W)
-    $top = $p.Y - $w.T
-    $bottom = $w.B - ($p.Y + $p.H)
+
+    if (-not $cur) { return $null }
+    $px = $cur.L; $py = $cur.T
+    $pw = $cur.R - $cur.L; $ph = $cur.B - $cur.T
+
+    $left = $px - $w.L
+    $right = $w.R - ($px + $pw)
+    $top = $py - $w.T
+    $bottom = $w.B - ($py + $ph)
 
     # A window that is not on this screen at all must never be snapped: its gaps
     # are thousands of pixels, which reads as "flush against an edge" and would
     # drag it into a corner. That is the shape of a parked player, or of one
     # mid-transition between monitors, and neither should be moved by a pass that
     # was only tidying up where a hand left something.
-    $ox = [Math]::Min($w.R, $p.X + $p.W) - [Math]::Max($w.L, $p.X)
-    $oy = [Math]::Min($w.B, $p.Y + $p.H) - [Math]::Max($w.T, $p.Y)
-    if ($ox -lt 32 -or $oy -lt 32) { return $null }
+    $ox = [Math]::Min($w.R, $px + $pw) - [Math]::Max($w.L, $px)
+    $oy = [Math]::Min($w.B, $py + $ph) - [Math]::Max($w.T, $py)
+    if ($ox -lt [int](32 * $scale) -or $oy -lt [int](32 * $scale)) { return $null }
 
     # How near an edge counts as "meaning this one". Wide enough to catch a
     # player the user dragged roughly into place, narrow enough that the middle
-    # of the screen is not snapped to something they did not ask for.
-    $nearX = [Math]::Min($left, $right) -le $Reach
-    $nearY = [Math]::Min($top, $bottom) -le $Reach
+    # of the screen is not snapped to something they did not ask for. The reach
+    # is a distance on screen, so it scales with the screen.
+    $reach = [int][Math]::Round($Reach * $scale)
+    $nearX = [Math]::Min($left, $right) -le $reach
+    $nearY = [Math]::Min($top, $bottom) -le $reach
 
-    $x = $p.X
-    $y = $p.Y
-    if ($nearX) { $x = if ($left -le $right) { $w.L } else { $w.R - $p.W } }
-    if ($nearY) { $y = if ($top -le $bottom) { $w.T } else { $w.B - $p.H } }
+    $x = $px
+    $y = $py
+    $edgeL = $false
+    $edgeR = $false
+    $edgeT = $false
+    $edgeB = $false
+    if ($nearX) {
+        if ($left -le $right) { $x = $w.L; $edgeL = $true } else { $x = $w.R - $pw; $edgeR = $true }
+    }
+    if ($nearY) {
+        if ($top -le $bottom) { $y = $w.T; $edgeT = $true } else { $y = $w.B - $ph; $edgeB = $true }
+    }
     if (-not $nearX -and -not $nearY) {
         if (-not $Fallback) { return $null }
         # Nothing is close, so honour the nearest edge of the four rather than
         # doing nothing: the key was pressed to move the window.
         $all = @(
-            @{ D = $left; Axis = 'x'; V = $w.L },
-            @{ D = $right; Axis = 'x'; V = $w.R - $p.W },
-            @{ D = $top; Axis = 'y'; V = $w.T },
-            @{ D = $bottom; Axis = 'y'; V = $w.B - $p.H }
+            @{ D = $left; Axis = 'x'; V = $w.L; Edge = 'L' },
+            @{ D = $right; Axis = 'x'; V = $w.R - $pw; Edge = 'R' },
+            @{ D = $top; Axis = 'y'; V = $w.T; Edge = 'T' },
+            @{ D = $bottom; Axis = 'y'; V = $w.B - $ph; Edge = 'B' }
         ) | Sort-Object { $_.D }
         if ($all[0].Axis -eq 'x') { $x = $all[0].V } else { $y = $all[0].V }
+        switch ($all[0].Edge) {
+            'L' { $edgeL = $true }
+            'R' { $edgeR = $true }
+            'T' { $edgeT = $true }
+            'B' { $edgeB = $true }
+        }
     }
 
-    if ($x -eq $p.X -and $y -eq $p.Y) { return $null }
-    return [pscustomobject]@{ X = [int]$x; Y = [int]$y; W = [int]$p.W; H = [int]$p.H }
+    # Chromium paints two physical pixels of its own chrome inside every edge of
+    # the picture-in-picture window. Held flush against a screen edge and walked
+    # inward, each side reads two pixels of flat grey before the video starts -
+    # at every corner, at every scale. Those pixels cannot be painted away from
+    # outside the window, so a window that is merely flush shows them as the
+    # lighter hairline the user reads as a gap. Letting the snapped edge sit that
+    # far past the screen is the only way to have the picture itself meet the
+    # border; two pixels of overhang is nothing to lose, and without it the edge
+    # is never really reached.
+    $bleed = [int][Math]::Round(2 * $scale)
+    # Only at the outer edge of the whole desktop. An edge shared with a second
+    # monitor has another screen beside it, and crossing there would put the
+    # overhang on the neighbour and a sliver on this one.
+    $virt = [PipFade.Win]::PhysVirtual()
+    if ($edgeL -and $w.L -le $virt.L) { $x -= $bleed }
+    if ($edgeR -and $w.R -ge $virt.R) { $x += $bleed }
+    if ($edgeT -and $w.T -le $virt.T) { $y -= $bleed }
+    if ($edgeB -and $w.B -ge $virt.B) { $y += $bleed }
+
+    if ($x -eq $px -and $y -eq $py) { return $null }
+    return [pscustomobject]@{ X = [int]$x; Y = [int]$y; W = [int]$pw; H = [int]$ph }
 }
 
 # Moves a player to the rect and keeps everything that remembers its place in
@@ -4505,15 +4654,31 @@ function Get-SnapRect {
 function Set-PlayerRect($Player, $Rect) {
     $p = $Player
     $key = '0x{0:X}' -f $p.Handle.ToInt64()
-    [PipFade.Finder]::Move($p.Handle, $Rect.X, $Rect.Y, $Rect.W, $Rect.H)
+    # MovePhys, not Finder.Move: the rect above is in physical pixels, and asking
+    # the window manager in this process's own units would divide it back down
+    # and round it off the edge again.
+    [PipFade.Win]::MovePhys($p.Handle, $Rect.X, $Rect.Y, $Rect.W, $Rect.H)
+    # Everything that remembers this window's place — the lock reference and the
+    # geometry record — is written in this process's own units, so the position
+    # is read back instead of assumed. Storing the physical rect here would make
+    # a locked frame read as "moved" and pull it straight back.
+    $seen = [PipFade.Finder]::Describe($p.Handle)
+    $scl = [PipFade.Win]::ScaleOf($p.Handle)
+    if ($scl -le 0) { $scl = 1.0 }
+    $nx = [int][Math]::Round($Rect.X / $scl)
+    $ny = [int][Math]::Round($Rect.Y / $scl)
+    $nw = [int][Math]::Round($Rect.W / $scl)
+    $nh = [int][Math]::Round($Rect.H / $scl)
+    if ($seen) { $nx = $seen.X; $ny = $seen.Y; $nw = $seen.W; $nh = $seen.H }
+    $now = [pscustomobject]@{ X = $nx; Y = $ny; W = $nw; H = $nh }
     $script:Known[$key] = @{
-        Rect     = [pscustomobject]@{ X = $Rect.X; Y = $Rect.Y; W = $Rect.W; H = $Rect.H }
+        Rect     = $now
         SettleAt = [DateTime]::UtcNow
         Proc     = $p.Proc
         Snapped  = $true
     }
     if ($script:Config.Locked) {
-        $script:LockRects[$key] = [pscustomobject]@{ X = $Rect.X; Y = $Rect.Y; W = $Rect.W; H = $Rect.H }
+        $script:LockRects[$key] = $now
     }
     $script:Dirty = $true
 }
@@ -5092,6 +5257,14 @@ function Step {
                       $lock.W -ne $rect.W -or $lock.H -ne $rect.H) {
                 if ([PipFade.Finder]::IsPlayer($h)) {
                     [PipFade.Finder]::Move($h, $lock.X, $lock.Y, $lock.W, $lock.H)
+                    # A frame held against an edge must be put back with the same
+                    # overhang it was snapped with, or the lock would drag it a
+                    # pixel off the border every time it was moved away and back.
+                    $back = [PipFade.Finder]::Describe($h)
+                    if ($back) {
+                        $edge = Get-SnapRect $back 80 $false
+                        if ($edge) { Set-PlayerRect $back $edge }
+                    }
                 }
                 $prev.Rect = $lock
                 $prev.SettleAt = $now
