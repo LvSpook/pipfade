@@ -49,6 +49,8 @@ remember exactly how you left it.
 
 - Each player remembers its position, and its size when the video is the same shape
 - Lock the frame so a stray drag cannot undo an arrangement
+- Nudge with the arrow keys to land on an exact pixel
+- Snap flush to a screen edge or corner, by key or on its own
 - Works with two players at once, each with its own layout
 - Panel opens where you left it, always the same size
 
@@ -65,7 +67,7 @@ remember exactly how you left it.
 
 **Set up your way**
 
-- Thirteen rebindable hotkeys, recorded by pressing them
+- Fifteen rebindable hotkeys, recorded by pressing them
 - Four presets, each holding every setting, each with its own shortcut
 - A long binding or preset name left clipped says the rest of itself on hover
 - Tray icon with a dark menu that matches the panel
@@ -103,7 +105,7 @@ Nothing needs to be run as administrator.
 <div align="center">
 
 <img src="docs/img/panel-controls.png" alt="The Controls tab of the pipfade panel" width="360">
-<img src="docs/img/panel-hotkeys.png" alt="The Hotkeys tab, listing all thirteen bindings" width="360">
+<img src="docs/img/panel-hotkeys.png" alt="The Hotkeys tab, listing every binding" width="360">
 <img src="docs/img/panel-presets.png" alt="The Presets tab with three saved setups" width="360">
 
 <br><br>
@@ -126,6 +128,8 @@ or removed on the **Hotkeys** tab.
 | `Ctrl+Alt+X` | Hide the player |
 | `Ctrl+Alt+G` | Toggle remember size and position |
 | `Ctrl+Alt+L` | Lock the frame where it is |
+| `Ctrl+Alt+M` | Nudge the player with the arrow keys |
+| `Ctrl+Alt+S` | Snap the player to the nearest edge or corner |
 | `Ctrl+Alt+H` | Toggle the hover controls |
 | `Ctrl+Alt+T` | Toggle always on top |
 | `Ctrl+Alt+A` | Open the panel |
@@ -138,6 +142,37 @@ A key pressed without Ctrl or Alt is refused, because a bare letter would be swa
 system-wide. Keypad digits cannot take Shift while NumLock is on: Windows turns that
 into the arrow key before any program sees it, so the box says so instead of storing a
 shortcut that would never fire.
+
+**Nudging.** `Ctrl+Alt+M` hands the arrow keys to the player for four seconds, so a
+pixel-perfect position does not need the mouse. Tap for one pixel, hold to repeat, and
+hold Shift for ten at a time. The window lets go on its own, so the arrows always come
+back.
+
+**Snapping.** `Ctrl+Alt+S` puts the player flush against the nearest side of its
+monitor — and against two sides at once near a corner. It measures the work area rather
+than the whole screen, so "bottom" means the top of the taskbar. Turn on **Snap to
+edges when moved** on the Controls tab and it happens by itself whenever a player is
+dragged to rest near an edge; a player left in the middle of the screen stays exactly
+where it was put.
+
+## 🔗 The companion userscript
+
+One thing pipfade cannot do from outside the browser: hand the mini player from a
+finished video to the next one. The window belongs to Brave, and only the page knows
+which `<video>` is playing next. `pipfade-companion.user.js` is a small userscript that
+watches for that hand-over and asks the new video to take the window.
+
+It is optional and separate from the app. Install it with any userscript manager
+(Violentmonkey or Tampermonkey), then open a playlist where one video follows another.
+When the held video ends or leaves the page while another one is playing, the player
+moves to the new one instead of holding the last frame.
+
+- It does nothing when the held video is still playing, so a pause or a healthy window
+  is never stolen.
+- A player that reuses one element between items gets a one-second grace period, so the
+  window does not jump during the gap.
+- It never asks for a keypress: a hand-over needs no gesture once something is already
+  in picture-in-picture.
 
 ## 🔨 Running from source
 
@@ -179,6 +214,7 @@ defaults field by field instead of stopping the app.
 
 ```
 pipfade.ps1           The whole application: detection, window control, panel, bar
+pipfade-companion.user.js   Userscript that hands the mini player to the next video
 Start pipfade.lnk     The launcher to double-click
 Start pipfade.cmd     Launcher for a terminal
 Start pipfade.vbs     Launcher that runs hidden

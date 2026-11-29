@@ -58,6 +58,7 @@
       <a href="#features">Features</a>
       <a href="#download">Download</a>
       <a href="#hotkeys">Hotkeys</a>
+      <a href="#companion">Companion</a>
       <a href="#build">Running it</a>
       <a href="#settings">Settings</a>
       <a href="https://github.com/LvSpook">More tools</a>
@@ -138,6 +139,7 @@
             <li><strong>Apply on open</strong>: a new player arrives already at your opacity</li>
             <li><strong>Always on top</strong>: keeps the player above fullscreen apps</li>
             <li><strong>Frame lock</strong>: puts the player back if something moves it</li>
+            <li><strong>Nudge and snap</strong>: arrow keys for a single pixel, a key or a moved edge for a flush landing</li>
             <li><strong>Remembers where you left it</strong>: the panel opens in the same spot next time</li>
           </ul>
         </div>
@@ -157,7 +159,7 @@
         <div class="card">
           <h3><svg class="icon ico" aria-hidden="true"><use href="#i-keyboard"/></svg> Keys and presets</h3>
           <ul>
-            <li>13 hotkeys, all rebindable from the panel</li>
+            <li>15 hotkeys, all rebindable from the panel</li>
             <li>Bindings are <strong>recorded</strong>, never typed, so one cannot fail to parse</li>
             <li>Four preset slots, each with an optional shortcut</li>
             <li>A preset stores every switch, not just the opacity</li>
@@ -187,11 +189,11 @@
 
       <div class="shots">
         <figure>
-          <img src="img/panel-controls.png" alt="The Controls tab: an opacity readout reading 80% mostly solid, a slider, and eight switches including Click-through, Remember size and position, Lock the frame, and Apply when a player opens." width="360" height="470">
+          <img src="img/panel-controls.png" alt="The Controls tab: an opacity readout reading 80% mostly solid, a slider, and nine switches including Click-through, Remember size and position, Lock the frame, Snap to edges when moved, and Apply when a player opens." width="360" height="470">
           <figcaption>Controls</figcaption>
         </figure>
         <figure>
-          <img src="img/panel-hotkeys.png" alt="The Hotkeys tab: thirteen action names, each with a box holding its key combination." width="360" height="470">
+          <img src="img/panel-hotkeys.png" alt="The Hotkeys tab: fifteen action names, each with a box holding its key combination." width="360" height="470">
           <figcaption>Hotkeys</figcaption>
         </figure>
         <figure>
@@ -239,6 +241,10 @@
               <td><code>Restore mini player.cmd</code></td>
               <td>Puts every player back to normal and clears the saved settings.</td>
             </tr>
+            <tr>
+              <td><code>pipfade-companion.user.js</code></td>
+              <td>Optional userscript for hand-over between videos. Never loaded by the app.</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -275,6 +281,8 @@
             <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>X</kbd></td><td>Hide the player</td></tr>
             <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd></td><td>Toggle remember size and position</td></tr>
             <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd></td><td>Lock the frame where it is</td></tr>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd></td><td>Nudge the player with the arrow keys</td></tr>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd></td><td>Snap the player to the nearest edge or corner</td></tr>
             <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>H</kbd></td><td>Toggle the hover controls</td></tr>
             <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd></td><td>Toggle always on top</td></tr>
             <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>A</kbd></td><td>Open the panel</td></tr>
@@ -298,6 +306,56 @@
         register and then never fire. pipfade says so and keeps waiting instead of
         storing it: turn NumLock off and the same combination works.
       </p>
+
+      <p class="note">
+        <strong>Nudging.</strong> <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd> hands the
+        arrow keys to the player for four seconds: tap for one pixel, hold to repeat,
+        hold Shift for ten at a time. The window lets go on its own, so the arrows always
+        come back.
+      </p>
+
+      <p class="note">
+        <strong>Snapping.</strong> <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> puts the
+        player flush against the nearest side of its monitor, and against two sides at
+        once near a corner. It measures the work area, so "bottom" means the top of the
+        taskbar. With <strong>Snap to edges when moved</strong> on, it happens by itself
+        when a player is dragged to rest near an edge; one left mid-screen stays exactly
+        where it was put.
+      </p>
+    </section>
+
+    <section id="companion">
+      <div class="section-head">
+        <h2>The companion userscript</h2>
+        <p>One thing the app cannot do from outside the browser.</p>
+      </div>
+
+      <p class="note">
+        When a video ends, the mini player holds its last frame. The next video may start
+        playing in the tab, but the window still belongs to the one that finished: the
+        browser only hands it over if the page asks. <code>pipfade-companion.user.js</code>
+        is a small userscript that asks. It is optional, and separate from pipfade.
+      </p>
+
+      <div class="stack after-table">
+        <div>
+          <p class="hint">1. Install a userscript manager</p>
+          <p><a href="https://violentmonkey.github.io/">Violentmonkey</a> or <a href="https://www.tampermonkey.net/">Tampermonkey</a>, either will do.</p>
+        </div>
+        <div>
+          <p class="hint">2. Add the script</p>
+          <p>Open the manager's dashboard, choose to add a new script, and paste the contents of <code>pipfade-companion.user.js</code>.</p>
+        </div>
+      </div>
+
+      <div class="card after-table">
+        <ul>
+          <li>It never steals a window from a video that is still playing.</li>
+          <li>A player that reuses one element between items gets a one-second grace period, so the window does not jump in the gap.</li>
+          <li>It needs no keypress: a hand-over requires no gesture once something is already in picture-in-picture.</li>
+          <li>Nothing in pipfade itself loads it, needs it, or breaks without it.</li>
+        </ul>
+      </div>
     </section>
 
     <section id="build">

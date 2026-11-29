@@ -21,6 +21,7 @@ jobs:
           $stage = Join-Path $PWD 'dist\pipfade'
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item pipfade.ps1          $stage
+          Copy-Item pipfade-companion.user.js $stage
           Copy-Item 'Start pipfade.vbs'  $stage
           Copy-Item 'Start pipfade.cmd'  $stage
           Copy-Item 'Restore mini player.cmd' $stage

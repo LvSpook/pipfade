@@ -3,6 +3,42 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.4.0
+
+A frame you can place to the pixel, and a mini player that follows the playlist.
+
+### Nudge and snap
+
+- **Nudge.** `Ctrl+Alt+M` gives the arrow keys to the player for four seconds. Tap for
+  a single pixel, hold to repeat, hold Shift to move ten at a time. The window lets go
+  on its own, so the arrows always come back and nothing stays hijacked.
+- **Snap.** `Ctrl+Alt+S` puts the player flush against the nearest side of its monitor,
+  and against two sides at once when it is near a corner. It measures the work area
+  rather than the whole screen, so "bottom" means the top of the taskbar and not
+  underneath it.
+- **Snap to edges when moved** on the Controls tab makes the same thing happen by
+  itself: a player dragged to rest near an edge comes to rest against it. A player left
+  in the middle of the screen is not touched, because a window that moves on its own is
+  worse than one that is a few pixels off. The switch is off until you ask for it:
+  snapping changes where a window ends up, so it is never the default.
+
+### The companion userscript
+
+- **`pipfade-companion.user.js`** hands the mini player from a finished video to the
+  next one. The window belongs to the browser and only the page knows which `<video>`
+  is playing next, so this part cannot live in the app. It is a separate, optional
+  file: install it with Violentmonkey or Tampermonkey and it works alongside pipfade
+  without pipfade knowing it exists.
+- It never steals a window from a video that is still playing, gives a player that
+  reuses one element between items a one-second grace period, and needs no keypress.
+
+### Smaller things
+
+- Fifteen hotkeys, two more than before, both rebindable on the Hotkeys tab like the
+  rest.
+- The Controls tab gained a ninth switch, and every row above it moved up to make room
+  without clipping.
+
 ## What's New in v1.3.0
 
 A hidden player that stays a player.
