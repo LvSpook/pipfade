@@ -49,7 +49,7 @@ remember exactly how you left it.
 
 - Each player remembers its position and a size that is re-cut to the shape of the video it is showing
 - Lock the frame so a stray drag cannot undo an arrangement
-- Nudge with the arrow keys to land on an exact pixel
+- Nudge with the arrow keys to land on an exact pixel, at a step you choose
 - Snap flush to a screen edge or corner, by key or on its own
 - Works with two players at once, each with its own layout
 - Panel opens where you left it, always the same size
@@ -152,9 +152,11 @@ the video it is showing, so the shape comes from the player itself rather than f
 guess.
 
 **Nudging.** `Ctrl+Alt+M` hands the arrow keys to the player for four seconds, so a
-pixel-perfect position does not need the mouse. Tap for one pixel, hold to repeat, and
-hold Shift for ten at a time. The window lets go on its own, so the arrows always come
-back.
+pixel-perfect position does not need the mouse. Tap to move once, hold to repeat, and
+hold Shift for ten presses at a time. How far one press goes is yours to set: the
+**Step per arrow press** row on the Controls tab takes anything from 1 to 100 pixels,
+and starts at 1 because a nudge is usually a correction too small for the mouse. The
+window lets go on its own, so the arrows always come back.
 
 **Snapping.** `Ctrl+Alt+S` puts the player flush against the nearest side of its
 monitor — and against two sides at once near a corner. It measures the whole screen, so

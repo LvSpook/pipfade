@@ -825,7 +825,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.1'
+$script:Version = '1.5.2'
 
 $script:LatestVersion = $null
 
@@ -838,6 +838,7 @@ $script:LatestVersion = $null
 #     "KeepOnTop": true,
 #     "Locked": false,
 #     "SnapAuto": false,
+#     "NudgeStep": 1,
 #     "PanelX": -999999, "PanelY": -999999,
 #     "Geometry": { "brave": { "X":.., "Y":.., "W":.., "H":.. } } }
 function New-DefaultConfig {
@@ -866,6 +867,11 @@ function New-DefaultConfig {
         # Off by default: a first run that shows nothing looks like a failed
         # launch, and the panel is how someone finds out what the app does.
         StartMinimised   = $false
+        # How far one arrow press moves a player once Ctrl+Alt+M has armed them.
+        # One pixel is the right default: the point of nudging is a correction
+        # too small to make with the mouse. Shift is ten presses at once, so a
+        # real move does not need the key a hundred times.
+        NudgeStep        = 1
         HideMode         = 'toggle'
         Hotkeys          = New-DefaultHotkeys
         Presets          = New-DefaultPresets
@@ -910,6 +916,7 @@ function New-Preset([string]$name, [int]$alpha, [string]$hotkey, $from) {
         AutoApply        = [bool]$from.AutoApply
         Locked           = [bool]$from.Locked
         SnapAuto         = [bool]$from.SnapAuto
+        NudgeStep        = [int]$from.NudgeStep
         HideMode         = [string]$from.HideMode
     }
 }
@@ -925,6 +932,7 @@ function New-DefaultPresets {
         AutoApply        = $true
         Locked           = $false
         SnapAuto         = $false
+        NudgeStep        = 1
         HideMode         = 'toggle'
     }
     @(
@@ -942,12 +950,16 @@ function Get-Config {
     } catch {
         return $cfg
     }
-    foreach ($name in @('Alpha', 'ClickThrough', 'AutoApply', 'RememberGeometry', 'HoverControls', 'KeepOnTop', 'Locked', 'SnapAuto', 'StartMinimised', 'PanelX', 'PanelY')) {
+    foreach ($name in @('Alpha', 'ClickThrough', 'AutoApply', 'RememberGeometry', 'HoverControls', 'KeepOnTop', 'Locked', 'SnapAuto', 'StartMinimised', 'PanelX', 'PanelY', 'NudgeStep')) {
         if ($null -ne $raw.PSObject.Properties[$name]) { $cfg.$name = $raw.$name }
     }
     if ($raw.PSObject.Properties['HideMode'] -and $raw.HideMode) {
         if (@('toggle', 'hold') -contains [string]$raw.HideMode) { $cfg.HideMode = [string]$raw.HideMode }
     }
+    # A hand-edited file can say anything; the nudge loop multiplies this by ten
+    # for Shift, so a silly number would make one keypress throw the player off
+    # the desktop.
+    $cfg.NudgeStep = [Math]::Max(1, [Math]::Min(100, [int]$cfg.NudgeStep))
     if ($raw.PSObject.Properties['Hotkeys'] -and $raw.Hotkeys) {
         foreach ($p in $raw.Hotkeys.PSObject.Properties) {
             if ($cfg.Hotkeys.PSObject.Properties[$p.Name]) { $cfg.Hotkeys.($p.Name) = [string]$p.Value }
@@ -972,6 +984,7 @@ function Get-Config {
                 AutoApply        = if ($null -ne $p.PSObject.Properties['AutoApply'] -and $null -ne $p.AutoApply) { [bool]$p.AutoApply } else { $base.AutoApply }
                 Locked           = if ($null -ne $p.PSObject.Properties['Locked'] -and $null -ne $p.Locked) { [bool]$p.Locked } else { $base.Locked }
                 SnapAuto         = if ($null -ne $p.PSObject.Properties['SnapAuto'] -and $null -ne $p.SnapAuto) { [bool]$p.SnapAuto } else { $base.SnapAuto }
+                NudgeStep        = if ($null -ne $p.PSObject.Properties['NudgeStep'] -and $null -ne $p.NudgeStep) { [int]$p.NudgeStep } else { $base.NudgeStep }
                 HideMode         = if ($null -ne $p.PSObject.Properties['HideMode'] -and $null -ne $p.HideMode -and @('toggle', 'hold') -contains [string]$p.HideMode) { [string]$p.HideMode } else { $base.HideMode }
             }
             $list += New-Preset $name $alpha $hotkey $from
@@ -1883,6 +1896,120 @@ namespace PipFadeUI
             Rectangle knob = new Rectangle(_on ? pill.Right - kd - 3 : pill.X + 3, pill.Y + 3, kd, kd);
             using (SolidBrush kb = new SolidBrush(_on ? Palette.Bg : Palette.Muted))
                 g.FillEllipse(kb, knob);
+        }
+    }
+
+    // A number with two buttons either side. Drawn to sit in the same row as a
+    // Switch: the words on the left, the control on the right, the same height
+    // and the same quiet track, so a page of switches with one number in it
+    // still reads as one list rather than a list with a form bolted on. Typing
+    // is not offered because there is nothing here worth the extra state: the
+    // range is small and the buttons are the whole interaction.
+    public class Stepper : Control
+    {
+        int _value = 1, _hover = -1;
+        public int Minimum = 1, Maximum = 100;
+        public string Suffix = " px";
+        public event EventHandler ValueChanged;
+        public Action<string> Announced;
+
+        public int Value
+        {
+            get { return _value; }
+            set
+            {
+                int v = value;
+                if (v < Minimum) v = Minimum;
+                if (v > Maximum) v = Maximum;
+                if (v == _value) return;
+                _value = v; Invalidate();
+                if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+                if (Announced != null) Announced(Text2);
+            }
+        }
+
+        public string Text2 { get { return _value + Suffix; } }
+
+        public Stepper(string label, int value)
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
+                     | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Text = label; _value = value;
+            Height = 28; Cursor = Cursors.Hand;
+        }
+
+        // The plus ends exactly where a switch's pill ends - the right edge of
+        // the row - so a page mixing switches and this control keeps one right
+        // margin instead of two. 18 + 6 + 50 + 6 + 18.
+        Rectangle MinusRect { get { return new Rectangle(Width - 98, (Height - 18) / 2, 18, 18); } }
+        Rectangle ValueRect { get { return new Rectangle(Width - 74, 0, 50, Height); } }
+        Rectangle PlusRect { get { return new Rectangle(Width - 18, (Height - 18) / 2, 18, 18); } }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int was = _hover;
+            _hover = MinusRect.Contains(e.X, e.Y) ? 0 : (PlusRect.Contains(e.X, e.Y) ? 1 : -1);
+            Cursor = _hover >= 0 ? Cursors.Hand : Cursors.Default;
+            if (was != _hover) Invalidate();
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { _hover = -1; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                if (MinusRect.Contains(e.X, e.Y)) Value = _value - 1;
+                else if (PlusRect.Contains(e.X, e.Y)) Value = _value + 1;
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            g.Clear(BackColor);
+
+            using (SolidBrush b = new SolidBrush(Enabled ? Palette.Text : Palette.Muted))
+                g.DrawString(Text, Fonts.Switch, b, 0, (Height - 16) / 2);
+
+            Button(g, MinusRect, "\u2212", _hover == 0 && _value > Minimum);
+            Button(g, PlusRect, "+", _hover == 1 && _value < Maximum);
+
+            // The number is the answer to the row, so it takes the reading
+            // colour; the unit beside it stays quiet, the way it does on the
+            // opacity readout.
+            string n = _value.ToString();
+            SizeF ns = g.MeasureString(n, Fonts.Switch);
+            SizeF ss = g.MeasureString(Suffix, Fonts.Switch);
+            float tx = ValueRect.X + (ValueRect.Width - ns.Width - ss.Width) / 2;
+            using (SolidBrush tb = new SolidBrush(Palette.Text))
+                g.DrawString(n, Fonts.Switch, tb, tx, (Height - ns.Height) / 2);
+            using (SolidBrush mb = new SolidBrush(Palette.Muted))
+                g.DrawString(Suffix, Fonts.Switch, mb, tx + ns.Width - 2, (Height - ns.Height) / 2);
+        }
+
+        void Button(Graphics g, Rectangle r, string glyph, bool hot)
+        {
+            // The plate is always there, even at the end of the range: a button
+            // that vanishes rather than dimming makes the row look broken and
+            // leaves the number floating between two holes.
+            using (GraphicsPath p = Draw.Round(r, 5))
+            {
+                using (SolidBrush fill = new SolidBrush(hot ? Palette.Surface : Palette.Track))
+                    g.FillPath(fill, p);
+                using (Pen edge = new Pen(Palette.Line))
+                    g.DrawPath(edge, p);
+            }
+            // Centred by hand: VerticalCenter is ignored once NoPadding is set,
+            // and with it set the glyph loses its bearings inside an 18px box.
+            Size ms = TextRenderer.MeasureText(glyph, Fonts.Switch, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, glyph, Fonts.Switch,
+                                  new Point(r.X + (r.Width - ms.Width) / 2, r.Y + (r.Height - ms.Height) / 2),
+                                  hot ? Palette.Text : Palette.Muted, TextFormatFlags.NoPadding);
         }
     }
 
@@ -3439,6 +3566,7 @@ namespace PipFadeUI
         public OpacitySlider Slider;
         public Switch ClickSwitch, GeometrySwitch, LockSwitch, SnapSwitch, AutoSwitch, KeepTopSwitch, StartupSwitch,
                       TrayStartSwitch, HoverSwitch, HoldSwitch;
+        public Stepper NudgeStep;
         public UpdateNotice Notice;
         public Action OpenDownload;
         // Whether the notice row is occupying layout space. Separate from
@@ -3716,24 +3844,29 @@ namespace PipFadeUI
             int rowX = left + (inner - rowW) / 2;
             Slider.Bounds = new Rectangle(rowX, 4, rowW, 58);
 
-            // Ten rows sharing the space under the slider, spaced from the page
-            // height so the group fills the tab rather than crowding its top.
-            // The pitch is whatever makes ten fit, so the tab is not allowed to
-            // hide a switch: the floor is set from the room that actually
-            // exists rather than from a number chosen for nine.
+            // Eleven rows now share the space under the slider, spaced from the
+            // page height so the group fills the tab rather than crowding its
+            // top. The pitch is whatever makes eleven fit, so the tab is not
+            // allowed to hide a row: the floor is set from the room that
+            // actually exists rather than from a number chosen for fewer rows.
             int room = pageH - 78;
-            int count = 10;
-            int pitch = Math.Max(NoticeActive ? 23 : 25, Math.Min(38, room / count));
+            int count = 11;
+            int pitch = Math.Max(NoticeActive ? 20 : 25, Math.Min(38, room / count));
             Switch[] list = new Switch[] { ClickSwitch, GeometrySwitch, LockSwitch, SnapSwitch,
                                            AutoSwitch, KeepTopSwitch, StartupSwitch, TrayStartSwitch,
                                            HoverSwitch, HoldSwitch };
             int swH = NoticeActive ? 21 : 23;
             int y = 68;
+            // The stepper goes between the two switches either side of it, so
+            // the order on screen is the order in the config file.
+            int at = 0;
             foreach (Switch s in list)
             {
-                if (s == null) continue;
+                if (at == 4) { if (NudgeStep != null) { NudgeStep.Bounds = new Rectangle(rowX, y, rowW, swH); y += pitch; } }
+                if (s == null) { at++; continue; }
                 s.Bounds = new Rectangle(rowX, y, rowW, swH);
                 y += pitch;
+                at++;
             }
         }
 
@@ -3882,17 +4015,27 @@ namespace PipFadeUI
             GeometrySwitch = AddSwitch(PageControls, "Remember size and position", true, 99);
             LockSwitch = AddSwitch(PageControls, "Lock the frame", false, 130);
             SnapSwitch = AddSwitch(PageControls, "Snap to edges when moved", false, 161);
-            AutoSwitch = AddSwitch(PageControls, "Apply when a player opens", true, 192);
-            KeepTopSwitch = AddSwitch(PageControls, "Always on top", true, 223);
-            StartupSwitch = AddSwitch(PageControls, "Start with Windows", false, 254);
-            TrayStartSwitch = AddSwitch(PageControls, "Open in the tray", false, 285);
-            HoverSwitch = AddSwitch(PageControls, "Controls on hover", true, 316);
-            HoldSwitch = AddSwitch(PageControls, "Hide key holds, not toggles", false, 347);
+            NudgeStep = AddStepper(PageControls, "Step per arrow press", 1, 192);
+            AutoSwitch = AddSwitch(PageControls, "Apply when a player opens", true, 223);
+            KeepTopSwitch = AddSwitch(PageControls, "Always on top", true, 254);
+            StartupSwitch = AddSwitch(PageControls, "Start with Windows", false, 285);
+            TrayStartSwitch = AddSwitch(PageControls, "Open in the tray", false, 316);
+            HoverSwitch = AddSwitch(PageControls, "Controls on hover", true, 347);
+            HoldSwitch = AddSwitch(PageControls, "Hide key holds, not toggles", false, 378);
         }
 
         Switch AddSwitch(Panel page, string label, bool on, int y)
         {
             Switch s = new Switch(label, on);
+            s.Bounds = new Rectangle(18, y, 280, 28);
+            s.BackColor = Palette.Bg;
+            page.Controls.Add(s);
+            return s;
+        }
+
+        Stepper AddStepper(Panel page, string label, int value, int y)
+        {
+            Stepper s = new Stepper(label, value);
             s.Bounds = new Rectangle(18, y, 280, 28);
             s.BackColor = Palette.Bg;
             page.Controls.Add(s);
@@ -4263,9 +4406,9 @@ namespace PipFadeUI
             LayoutAll();
         }
 
-        public void SyncControls(int alpha, bool click, bool geo, bool auto, bool keepTop, bool startup, bool hover, bool holdHide, bool locked, bool snapAuto, bool trayStart)
+        public void SyncControls(int alpha, bool click, bool geo, bool auto, bool keepTop, bool startup, bool hover, bool holdHide, bool locked, bool snapAuto, bool trayStart, int nudgeStep)
         {
-            if (InvokeRequired) { BeginInvoke((MethodInvoker)delegate { SyncControls(alpha, click, geo, auto, keepTop, startup, hover, holdHide, locked, snapAuto, trayStart); }); return; }
+            if (InvokeRequired) { BeginInvoke((MethodInvoker)delegate { SyncControls(alpha, click, geo, auto, keepTop, startup, hover, holdHide, locked, snapAuto, trayStart, nudgeStep); }); return; }
             Syncing = true;
             try
             {
@@ -4274,6 +4417,7 @@ namespace PipFadeUI
                 GeometrySwitch.On = geo;
                 LockSwitch.On = locked;
                 SnapSwitch.On = snapAuto;
+                if (NudgeStep != null) NudgeStep.Value = nudgeStep;
                 AutoSwitch.On = auto;
                 KeepTopSwitch.On = keepTop;
                 StartupSwitch.On = startup;
@@ -4431,7 +4575,11 @@ function Set-LiveClicks([bool]$on) {
 function Set-LiveNudge {
     $script:NudgeUntil = [DateTime]::UtcNow.AddSeconds(4)
     $script:NudgeRepeat = @{}
-    if ($script:Panel) { $script:Panel.SetStatus('arrow keys move the player', $false) }
+    if ($script:Panel) {
+        $step = [int]$script:Config.NudgeStep
+        if ($step -lt 1) { $step = 1 }
+        $script:Panel.SetStatus(("arrow keys move the player {0} px (Shift {1})" -f $step, $step * 10), $false)
+    }
 }
 
 # Moves the player and keeps everything that remembers its place in step: a
@@ -4470,9 +4618,24 @@ function Move-PlayerBy([int]$dx, [int]$dy) {
     return $true
 }
 
-# Called once per pass. Edge-triggered first so a tap is exactly one pixel, then
-# a repeat that kicks in after the key has been held for a moment - the same
-# feel as a scrollbar arrow, without needing any OS key-repeat messages.
+# How far one arrow press moves the player. Kept as its own function so the
+# arithmetic can be checked without a keyboard: the step is a setting, and a
+# setting that silently turns 0 into 0 or 500 into 500 is worse than one that
+# refuses. Shift is ten presses at once, which is why the multiply happens here
+# rather than in the loop.
+function Get-NudgeStep {
+    $base = [int]$script:Config.NudgeStep
+    if ($base -lt 1) { $base = 1 }
+    if ($base -gt 100) { $base = 100 }
+    $shift = (([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Shift) -ne 0) -or
+             [PipFade.Finder]::IsKeyDown(0x10) -or [PipFade.Finder]::IsKeyDown(0xA0)
+    if ($shift) { return $base * 10 }
+    return $base
+}
+
+# Called once per pass. Edge-triggered first so a tap is the step, then a repeat
+# that kicks in after the key has been held for a moment - the same feel as a
+# scrollbar arrow, without needing any OS key-repeat messages.
 function Step-Nudge {
     if ($script:NudgeUntil -eq [DateTime]::MinValue) { return }
     $now = [DateTime]::UtcNow
@@ -4489,11 +4652,11 @@ function Step-Nudge {
         @{ Vk = 0x25; Dx = -1; Dy = 0 },   # Left
         @{ Vk = 0x27; Dx = 1; Dy = 0 }     # Right
     )
-    # Shift gives a coarse step, so a small correction and a real move do not
-    # have to use the same key a hundred times.
-    $shift = (([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Shift) -ne 0) -or
-             [PipFade.Finder]::IsKeyDown(0x10) -or [PipFade.Finder]::IsKeyDown(0xA0)
-    $step = if ($shift) { 10 } else { 1 }
+    # Two steps, both user-set: the plain one is what a tap gives, and Shift
+    # multiplies it by ten so a real move does not need the key a hundred times.
+    # The default of one pixel is the whole point of nudging - a correction
+    # smaller than the mouse can make.
+    $step = Get-NudgeStep
 
     foreach ($k in $keys) {
         $down = [PipFade.Finder]::IsKeyDown($k.Vk)
@@ -4741,7 +4904,8 @@ function Sync-Panel {
         ($script:Config.HideMode -eq 'hold'),
         [bool]$script:Config.Locked,
         [bool]$script:Config.SnapAuto,
-        [bool]$script:Config.StartMinimised)
+        [bool]$script:Config.StartMinimised,
+        [int]$script:Config.NudgeStep)
     Sync-Keys
 }
 
@@ -5498,6 +5662,10 @@ function Apply-Preset([int]$index) {
     $cfg.AutoApply = [bool]$p.AutoApply
     $cfg.Locked = [bool]$p.Locked
     $cfg.SnapAuto = [bool]$p.SnapAuto
+    if ($null -ne $p.PSObject.Properties['NudgeStep']) {
+        $n = [int]$p.NudgeStep
+        $cfg.NudgeStep = [Math]::Max(1, [Math]::Min(100, $n))
+    }
     if (@('toggle', 'hold') -contains [string]$p.HideMode) { $cfg.HideMode = [string]$p.HideMode }
 
     Request-Save
@@ -5530,6 +5698,7 @@ function Save-Preset([int]$index, [string]$name) {
     $p.AutoApply = [bool]$cfg.AutoApply
     $p.Locked = [bool]$cfg.Locked
     $p.SnapAuto = [bool]$cfg.SnapAuto
+    $p.NudgeStep = [int]$cfg.NudgeStep
     $p.HideMode = [string]$cfg.HideMode
     Save-Config $cfg
     Sync-Keys
@@ -5551,6 +5720,7 @@ function Add-Preset {
         AutoApply        = [bool]$cfg.AutoApply
         Locked           = [bool]$cfg.Locked
         SnapAuto         = [bool]$cfg.SnapAuto
+        NudgeStep        = [int]$cfg.NudgeStep
         HideMode         = [string]$cfg.HideMode
     }
     $slot = $cfg.Presets.Count
@@ -5710,6 +5880,17 @@ function Show-Panel {
             # must not yank a window that has been sitting in a corner all along.
             foreach ($key in @($script:Known.Keys)) { $script:Known[$key].Snapped = $true }
             $script:Panel.SetStatus($(if ($script:Config.SnapAuto) { 'players come to rest against edges' } else { 'players stay where they are put' }), $false)
+        })
+        $panel.NudgeStep.add_ValueChanged({
+            if ($script:Syncing) { return }
+            $script:Config.NudgeStep = [int]$script:Panel.NudgeStep.Value
+            Save-Config $script:Config
+        })
+        $panel.NudgeStep.add_Announced({
+            param($text)
+            if ($script:Syncing) { return }
+            $step = [int]$script:Panel.NudgeStep.Value
+            if ($script:Panel) { $script:Panel.SetStatus(("arrows move {0} px at a time, Shift {1}" -f $step, ($step * 10)), $false) }
         })
         $panel.AutoSwitch.add_Toggled({
             if ($script:Syncing) { return }
