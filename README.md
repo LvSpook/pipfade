@@ -149,8 +149,11 @@ hold Shift for ten at a time. The window lets go on its own, so the arrows alway
 back.
 
 **Snapping.** `Ctrl+Alt+S` puts the player flush against the nearest side of its
-monitor — and against two sides at once near a corner. It measures the work area rather
-than the whole screen, so "bottom" means the top of the taskbar. Turn on **Snap to
+monitor — and against two sides at once near a corner. It measures the whole screen, so
+"bottom" means the bottom of the picture and not the top of the taskbar: a player
+tucked against the bottom sits on the bottom edge, over the taskbar while it is there.
+The taskbar is an ordinary window and comes back the moment the player moves off it.
+Turn on **Snap to
 edges when moved** on the Controls tab and it happens by itself whenever a player is
 dragged to rest near an edge; a player left in the middle of the screen stays exactly
 where it was put.
