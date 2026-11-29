@@ -99,9 +99,10 @@ namespace PipFade
         // the key is still down.
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
 
-        // Snapping asks the monitor for the work area rather than the whole
-        // screen: gluing a player to the bottom means the bottom of the usable
-        // desktop, not the bottom of the panel the taskbar sits on.
+        // Snapping asks the monitor for its whole rect rather than its work area:
+        // a player glued to the bottom belongs on the bottom of the screen, and
+        // stopping at the top of the taskbar would leave a strip of desktop under
+        // the picture. The taskbar comes back the moment the player moves off it.
         [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO
         {
             public int cbSize;
@@ -4388,12 +4389,12 @@ function Step-Nudge {
     }
 }
 
-# Where a player would sit if it were snapped to the work area of the monitor it
-# is on. Returns $null when there is nothing to do. The work area, not the
-# screen: the bottom edge is the top of the taskbar, because a player tucked
-# under the taskbar is not tucked against anything. A player near both a side
-# and the top or bottom goes into the corner - that is what makes "stick to the
-# edges" include the corners without a second key.
+# Where a player would sit if it were snapped to an edge of the monitor it is on.
+# Returns $null when there is nothing to do. The screen edge, not the work area:
+# a player against the bottom belongs on the bottom of the picture, and the
+# taskbar reappears as soon as the player is moved off it. A player near both a
+# side and the top or bottom goes into the corner - that is what makes "stick to
+# the edges" include the corners without a second key.
 #
 # $fallback is the difference between the snap key and automatic snapping: the
 # key was pressed to move the window, so with nothing near it still goes to the
@@ -4408,7 +4409,13 @@ function Get-SnapRect {
     $mon = [PipFade.Win]::MonitorFromWindow($p.Handle, 2)  # MONITOR_DEFAULTTONEAREST
     $w = $null
     if ($mon -ne [IntPtr]::Zero -and [PipFade.Win]::GetMonitorInfo($mon, [ref]$mi)) {
-        $w = $mi.rcWork
+        # The whole screen, not the work area: a player is a video, and a video
+        # against the bottom edge should sit on the bottom edge. Stopping at the
+        # top of the taskbar leaves a strip of desktop under the picture, which
+        # is worse than the taskbar being covered while the player is there. The
+        # taskbar is an ordinary window and comes back as soon as the player
+        # moves off it.
+        $w = $mi.rcMonitor
     } else {
         # The window handle was not good enough to ask about, but the rect it
         # reported still says which screen it is on. Falling back to the square
@@ -4421,7 +4428,7 @@ function Get-SnapRect {
             if ($Fallback -and $script:Panel) { $script:Panel.SetStatus('could not read the screen', $true) }
             return $null
         }
-        $wa = $scr.WorkingArea
+        $wa = $scr.Bounds
         $w = [pscustomobject]@{ L = $wa.Left; T = $wa.Top; R = $wa.Right; B = $wa.Bottom }
     }
     $left = $p.X - $w.L
@@ -4475,7 +4482,7 @@ function Set-PlayerRect($Player, $Rect) {
     $script:Dirty = $true
 }
 
-# The snap key: put the player flush against its monitor's work area.
+# The snap key: put the player flush against its monitor's edge, corners included.
 function Invoke-Snap {
     $p = @(Get-Players) | Select-Object -First 1
     if (-not $p) {

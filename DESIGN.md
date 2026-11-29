@@ -81,6 +81,10 @@ inherits it at every size.
   comes to rest within 80px of an edge, or when the snap key is pressed. A window
   left in the middle of the screen stays exactly where the hand put it, because a
   window that moves on its own is worse than one that is three pixels off.
+- Snapping measures the screen, not the work area. A player against the bottom
+  sits on the bottom edge and covers the taskbar while it is there; the taskbar
+  returns when the player leaves. Stopping at the top of the taskbar would put a
+  strip of desktop under the picture, and the picture is the point.
 
 ## Motion
 

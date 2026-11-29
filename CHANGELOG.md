@@ -13,9 +13,10 @@ A frame you can place to the pixel, and a mini player that follows the playlist.
   a single pixel, hold to repeat, hold Shift to move ten at a time. The window lets go
   on its own, so the arrows always come back and nothing stays hijacked.
 - **Snap.** `Ctrl+Alt+S` puts the player flush against the nearest side of its monitor,
-  and against two sides at once when it is near a corner. It measures the work area
-  rather than the whole screen, so "bottom" means the top of the taskbar and not
-  underneath it.
+  and against two sides at once when it is near a corner. It measures the whole screen,
+  so "bottom" means the bottom of the picture rather than the top of the taskbar: a
+  player tucked against the bottom sits on the bottom edge, over the taskbar while it
+  is there, and the taskbar comes back as soon as the player moves off it.
 - **Snap to edges when moved** on the Controls tab makes the same thing happen by
   itself: a player dragged to rest near an edge comes to rest against it. A player left
   in the middle of the screen is not touched, because a window that moves on its own is
