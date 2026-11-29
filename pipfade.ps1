@@ -99,6 +99,19 @@ namespace PipFade
         // the key is still down.
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
 
+        // Snapping asks the monitor for the work area rather than the whole
+        // screen: gluing a player to the bottom means the bottom of the usable
+        // desktop, not the bottom of the panel the taskbar sits on.
+        [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+        [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);
+
         // Per-pixel layering: lets the hover bar draw only its own controls with
         // true transparency instead of painting a card over the video.
         [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int CX, CY; public SIZE(int w, int h) { CX = w; CY = h; } }
@@ -725,7 +738,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.3.0'
+$script:Version = '1.4.0'
 
 $script:LatestVersion = $null
 
@@ -737,6 +750,7 @@ $script:LatestVersion = $null
 #     "HoverControls": true,
 #     "KeepOnTop": true,
 #     "Locked": false,
+#     "SnapAuto": false,
 #     "PanelX": -999999, "PanelY": -999999,
 #     "Geometry": { "brave": { "X":.., "Y":.., "W":.., "H":.. } } }
 function New-DefaultConfig {
@@ -751,6 +765,10 @@ function New-DefaultConfig {
         # back when something moves it, so an accidental drag cannot undo a layout
         # that took a while to arrange.
         Locked           = $false
+        # Snap on the way: a player dragged near an edge comes to rest flush
+        # against it. Off by default because it changes where a window ends up
+        # after any drag, and a window that jumps is surprising until asked for.
+        SnapAuto         = $false
         # Where the panel was last left, so it opens where the hand put it rather
         # than in the middle of the screen every time. -999999 means "never moved":
         # a plain -1 would clash with a monitor placed left of or above the primary
@@ -777,6 +795,8 @@ function New-DefaultHotkeys {
         'reset'    = 'Ctrl+Alt+R'
         'geometry' = 'Ctrl+Alt+G'
         'lock'     = 'Ctrl+Alt+L'
+        'nudge'    = 'Ctrl+Alt+M'
+        'snap'     = 'Ctrl+Alt+S'
         'hover'    = 'Ctrl+Alt+H'
         'ontop'    = 'Ctrl+Alt+T'
         'hide'     = 'Ctrl+Alt+X'
@@ -798,6 +818,7 @@ function New-Preset([string]$name, [int]$alpha, [string]$hotkey, $from) {
         RememberGeometry = [bool]$from.RememberGeometry
         AutoApply        = [bool]$from.AutoApply
         Locked           = [bool]$from.Locked
+        SnapAuto         = [bool]$from.SnapAuto
         HideMode         = [string]$from.HideMode
     }
 }
@@ -812,6 +833,7 @@ function New-DefaultPresets {
         RememberGeometry = $true
         AutoApply        = $true
         Locked           = $false
+        SnapAuto         = $false
         HideMode         = 'toggle'
     }
     @(
@@ -829,7 +851,7 @@ function Get-Config {
     } catch {
         return $cfg
     }
-    foreach ($name in @('Alpha', 'ClickThrough', 'AutoApply', 'RememberGeometry', 'HoverControls', 'KeepOnTop', 'Locked', 'PanelX', 'PanelY')) {
+    foreach ($name in @('Alpha', 'ClickThrough', 'AutoApply', 'RememberGeometry', 'HoverControls', 'KeepOnTop', 'Locked', 'SnapAuto', 'PanelX', 'PanelY')) {
         if ($null -ne $raw.PSObject.Properties[$name]) { $cfg.$name = $raw.$name }
     }
     if ($raw.PSObject.Properties['HideMode'] -and $raw.HideMode) {
@@ -858,6 +880,7 @@ function Get-Config {
                 RememberGeometry = if ($null -ne $p.PSObject.Properties['RememberGeometry'] -and $null -ne $p.RememberGeometry) { [bool]$p.RememberGeometry } else { $base.RememberGeometry }
                 AutoApply        = if ($null -ne $p.PSObject.Properties['AutoApply'] -and $null -ne $p.AutoApply) { [bool]$p.AutoApply } else { $base.AutoApply }
                 Locked           = if ($null -ne $p.PSObject.Properties['Locked'] -and $null -ne $p.Locked) { [bool]$p.Locked } else { $base.Locked }
+                SnapAuto         = if ($null -ne $p.PSObject.Properties['SnapAuto'] -and $null -ne $p.SnapAuto) { [bool]$p.SnapAuto } else { $base.SnapAuto }
                 HideMode         = if ($null -ne $p.PSObject.Properties['HideMode'] -and $null -ne $p.HideMode -and @('toggle', 'hold') -contains [string]$p.HideMode) { [string]$p.HideMode } else { $base.HideMode }
             }
             $list += New-Preset $name $alpha $hotkey $from
@@ -3028,6 +3051,8 @@ namespace PipFadeUI
             { "reset",    "Reset everything" },
             { "geometry", "Remember size" },
             { "lock",     "Lock the frame" },
+            { "nudge",    "Nudge with arrows" },
+            { "snap",     "Snap to an edge" },
             { "hover",    "Controls on hover" },
             { "ontop",    "Always on top" },
             { "quit",     "Quit pipfade" }
@@ -3292,7 +3317,7 @@ namespace PipFadeUI
     public class PanelForm : Form
     {
         public OpacitySlider Slider;
-        public Switch ClickSwitch, GeometrySwitch, LockSwitch, AutoSwitch, KeepTopSwitch, StartupSwitch, HoverSwitch, HoldSwitch;
+        public Switch ClickSwitch, GeometrySwitch, LockSwitch, SnapSwitch, AutoSwitch, KeepTopSwitch, StartupSwitch, HoverSwitch, HoldSwitch;
         public UpdateNotice Notice;
         public Action OpenDownload;
         // Whether the notice row is occupying layout space. Separate from
@@ -3570,16 +3595,16 @@ namespace PipFadeUI
             int rowX = left + (inner - rowW) / 2;
             Slider.Bounds = new Rectangle(rowX, 4, rowW, 58);
 
-            // Eight rows sharing the space under the slider, spaced from the page
+            // Nine rows sharing the space under the slider, spaced from the page
             // height so the group fills the tab rather than crowding its top.
             // The floor drops when the update row is on screen: that row is real
-            // estate taken from the page, and eight rows at the old minimum
+            // estate taken from the page, and nine rows at the old minimum
             // would push the last switch under the strip.
             int room = pageH - 78;
-            int pitch = Math.Max(NoticeActive ? 27 : 31, Math.Min(38, room / 8));
-            Switch[] list = new Switch[] { ClickSwitch, GeometrySwitch, LockSwitch, AutoSwitch,
-                                           KeepTopSwitch, StartupSwitch, HoverSwitch, HoldSwitch };
-            int swH = NoticeActive ? 26 : 28;
+            int pitch = Math.Max(NoticeActive ? 25 : 27, Math.Min(38, room / 9));
+            Switch[] list = new Switch[] { ClickSwitch, GeometrySwitch, LockSwitch, SnapSwitch,
+                                           AutoSwitch, KeepTopSwitch, StartupSwitch, HoverSwitch, HoldSwitch };
+            int swH = NoticeActive ? 24 : 26;
             int y = 68;
             foreach (Switch s in list)
             {
@@ -3629,9 +3654,12 @@ namespace PipFadeUI
             if (count == 0) return;
 
             int room = pageH - 8;
-            // Same floor as the Controls page: the update row shortens the page,
-            // and thirteen bindings have to still fit inside it.
-            int pitch = Math.Max(NoticeActive ? 22 : 24, Math.Min(30, room / count));
+            // Fifteen bindings now, so the pitch has to give way rather than
+            // the list: a row that falls past the footer is a binding the user
+            // cannot see or edit at all, while two pixels less air between rows
+            // costs nothing.
+            int pitch = Math.Max(NoticeActive ? 20 : 22, Math.Min(30, room / count));
+            int rowH = Math.Min(22, pitch);
 
             KeyColumnNeeds();
             // Two measured columns. When there is room for both, the name takes
@@ -3654,9 +3682,10 @@ namespace PipFadeUI
             for (int i = 0; i < count; i++)
             {
                 int y = i * pitch;
-                _keyLabels[i].Bounds = new Rectangle(left, y + 2, labelW, 18);
+                int labelH = Math.Max(14, rowH - 4);
+                _keyLabels[i].Bounds = new Rectangle(left, y + (rowH - labelH) / 2, labelW, labelH);
                 Field f = KeyFields[Labels.Action(i)];
-                if (f != null) f.Bounds = new Rectangle(left + labelW + 6, y, fieldW, 22);
+                if (f != null) f.Bounds = new Rectangle(left + labelW + 6, y, fieldW, rowH);
             }
         }
 
@@ -3729,11 +3758,12 @@ namespace PipFadeUI
             ClickSwitch = AddSwitch(PageControls, "Click-through", false, 68);
             GeometrySwitch = AddSwitch(PageControls, "Remember size and position", true, 99);
             LockSwitch = AddSwitch(PageControls, "Lock the frame", false, 130);
-            AutoSwitch = AddSwitch(PageControls, "Apply when a player opens", true, 161);
-            KeepTopSwitch = AddSwitch(PageControls, "Always on top", true, 192);
-            StartupSwitch = AddSwitch(PageControls, "Start with Windows", false, 223);
-            HoverSwitch = AddSwitch(PageControls, "Controls on hover", true, 254);
-            HoldSwitch = AddSwitch(PageControls, "Hide key holds, not toggles", false, 285);
+            SnapSwitch = AddSwitch(PageControls, "Snap to edges when moved", false, 161);
+            AutoSwitch = AddSwitch(PageControls, "Apply when a player opens", true, 192);
+            KeepTopSwitch = AddSwitch(PageControls, "Always on top", true, 223);
+            StartupSwitch = AddSwitch(PageControls, "Start with Windows", false, 254);
+            HoverSwitch = AddSwitch(PageControls, "Controls on hover", true, 285);
+            HoldSwitch = AddSwitch(PageControls, "Hide key holds, not toggles", false, 316);
         }
 
         Switch AddSwitch(Panel page, string label, bool on, int y)
@@ -4109,9 +4139,9 @@ namespace PipFadeUI
             LayoutAll();
         }
 
-        public void SyncControls(int alpha, bool click, bool geo, bool auto, bool keepTop, bool startup, bool hover, bool holdHide, bool locked)
+        public void SyncControls(int alpha, bool click, bool geo, bool auto, bool keepTop, bool startup, bool hover, bool holdHide, bool locked, bool snapAuto)
         {
-            if (InvokeRequired) { BeginInvoke((MethodInvoker)delegate { SyncControls(alpha, click, geo, auto, keepTop, startup, hover, holdHide, locked); }); return; }
+            if (InvokeRequired) { BeginInvoke((MethodInvoker)delegate { SyncControls(alpha, click, geo, auto, keepTop, startup, hover, holdHide, locked, snapAuto); }); return; }
             Syncing = true;
             try
             {
@@ -4119,6 +4149,7 @@ namespace PipFadeUI
                 ClickSwitch.On = click;
                 GeometrySwitch.On = geo;
                 LockSwitch.On = locked;
+                SnapSwitch.On = snapAuto;
                 AutoSwitch.On = auto;
                 KeepTopSwitch.On = keepTop;
                 StartupSwitch.On = startup;
@@ -4147,6 +4178,8 @@ $script:TrayIcon    = $null
 $script:Known   = @{}     # hwnd -> last seen state
 $script:Applied = @{}     # hwnd -> @{ Alpha=n; Click=bool }
 $script:LockRects = @{}   # hwnd -> the rect a locked frame must keep
+$script:NudgeUntil = [DateTime]::MinValue   # arrow keys move the player until then
+$script:NudgeRepeat = @{}                   # arrow vk -> last repeat bookkeeping
 $script:Pinned  = [IntPtr]::Zero
 $script:Quit    = $false
 $script:Strip       = $null    # hover strip window, created on demand
@@ -4168,6 +4201,7 @@ $script:LastFull    = [DateTime]::MinValue
 $script:Players     = @()      # last detected players, for the hover strip
 $script:ForeMoved   = $false   # the foreground window changed
 $script:MovedAt     = [DateTime]::MinValue   # last time a window moved or resized
+$script:SnapAt      = [DateTime]::MinValue   # when a pending automatic snap is due
 $script:HiddenFor   = [IntPtr]::Zero         # player hidden by us, if any
 $script:HoldActive  = $false   # hide hotkey is being held down
 $script:HideVk      = 0        # virtual key of the hide hotkey, for hold mode
@@ -4262,6 +4296,199 @@ function Set-LiveClicks([bool]$on) {
 # once are two layouts, and locking one must not freeze the other. Turning it on
 # takes the rect the player has now, so the lock always starts from where the
 # user put it.
+# Nudging needs no key of its own for each direction. RegisterHotKey already
+# owns Ctrl+Alt+Up and Ctrl+Alt+Down for opacity, and plain arrows belong to
+# whatever has focus, so instead of registering four more global keys the nudge
+# key arms a short window in which the loop reads the arrow keys directly. The
+# window expires on its own, so a forgotten arming cannot leave the arrows
+# hijacked, and a plain arrow press never collides with the opacity bindings,
+# which need Ctrl+Alt held.
+function Set-LiveNudge {
+    $script:NudgeUntil = [DateTime]::UtcNow.AddSeconds(4)
+    $script:NudgeRepeat = @{}
+    if ($script:Panel) { $script:Panel.SetStatus('arrow keys move the player', $false) }
+}
+
+# Moves the player and keeps everything that remembers its place in step: a
+# locked frame would otherwise be dragged straight back by the next pass, and a
+# remembered geometry would re-apply the old rect the next time the player is
+# adopted. Writing the lock rect and marking the pass dirty lets the ordinary
+# settle-save persist the new position.
+function Move-PlayerBy([int]$dx, [int]$dy) {
+    $p = @(Get-Players) | Select-Object -First 1
+    if (-not $p) { return $false }
+    $h = $p.Handle
+    $x = $p.X + $dx
+    $y = $p.Y + $dy
+
+    # Keep the window reachable: the arrow keys must never be able to push the
+    # player off the desktop where it cannot be grabbed again.
+    $v = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    if ($x -lt $v.Left) { $x = $v.Left }
+    if ($y -lt $v.Top) { $y = $v.Top }
+    if ($x + $p.W -gt $v.Right) { $x = $v.Right - $p.W }
+    if ($y + $p.H -gt $v.Bottom) { $y = $v.Bottom - $p.H }
+
+    [PipFade.Finder]::Move($h, $x, $y, $p.W, $p.H)
+    $script:Known['0x{0:X}' -f $h.ToInt64()] = @{
+        Rect     = [pscustomobject]@{ X = $x; Y = $y; W = $p.W; H = $p.H }
+        SettleAt = [DateTime]::UtcNow
+        Proc     = $p.Proc
+        # A nudge is deliberate to the pixel, so it must never be pulled the last
+        # few pixels to an edge by the automatic snap that follows a drag.
+        Snapped  = $true
+    }
+    if ($script:Config.Locked) {
+        $script:LockRects['0x{0:X}' -f $h.ToInt64()] = [pscustomobject]@{ X = $x; Y = $y; W = $p.W; H = $p.H }
+    }
+    $script:Dirty = $true
+    return $true
+}
+
+# Called once per pass. Edge-triggered first so a tap is exactly one pixel, then
+# a repeat that kicks in after the key has been held for a moment - the same
+# feel as a scrollbar arrow, without needing any OS key-repeat messages.
+function Step-Nudge {
+    if ($script:NudgeUntil -eq [DateTime]::MinValue) { return }
+    $now = [DateTime]::UtcNow
+    if ($now -gt $script:NudgeUntil) {
+        $script:NudgeUntil = [DateTime]::MinValue
+        $script:NudgeRepeat = @{}
+        if ($script:Panel) { $script:Panel.SetStatus('', $false) }
+        return
+    }
+
+    $keys = @(
+        @{ Vk = 0x26; Dx = 0; Dy = -1 },   # Up
+        @{ Vk = 0x28; Dx = 0; Dy = 1 },    # Down
+        @{ Vk = 0x25; Dx = -1; Dy = 0 },   # Left
+        @{ Vk = 0x27; Dx = 1; Dy = 0 }     # Right
+    )
+    # Shift gives a coarse step, so a small correction and a real move do not
+    # have to use the same key a hundred times.
+    $shift = (([System.Windows.Forms.Control]::ModifierKeys -band [System.Windows.Forms.Keys]::Shift) -ne 0) -or
+             [PipFade.Finder]::IsKeyDown(0x10) -or [PipFade.Finder]::IsKeyDown(0xA0)
+    $step = if ($shift) { 10 } else { 1 }
+
+    foreach ($k in $keys) {
+        $down = [PipFade.Finder]::IsKeyDown($k.Vk)
+        $state = $script:NudgeRepeat[$k.Vk]
+        if (-not $down) { $script:NudgeRepeat[$k.Vk] = $null; continue }
+        if (-not $state) {
+            $script:NudgeRepeat[$k.Vk] = @{ At = $now; Held = $false }
+            [void](Move-PlayerBy ($k.Dx * $step) ($k.Dy * $step))
+            continue
+        }
+        # Hold to repeat: nothing for the first 400ms, then a steady 16ths.
+        $wait = if ($state.Held) { 60 } else { 400 }
+        if (($now - $state.At).TotalMilliseconds -ge $wait) {
+            $script:NudgeRepeat[$k.Vk] = @{ At = $now; Held = $true }
+            [void](Move-PlayerBy ($k.Dx * $step) ($k.Dy * $step))
+        }
+    }
+}
+
+# Where a player would sit if it were snapped to the work area of the monitor it
+# is on. Returns $null when there is nothing to do. The work area, not the
+# screen: the bottom edge is the top of the taskbar, because a player tucked
+# under the taskbar is not tucked against anything. A player near both a side
+# and the top or bottom goes into the corner - that is what makes "stick to the
+# edges" include the corners without a second key.
+#
+# $fallback is the difference between the snap key and automatic snapping: the
+# key was pressed to move the window, so with nothing near it still goes to the
+# closest edge; a window that merely stopped in the middle of the screen must
+# be left exactly where the hand put it.
+function Get-SnapRect {
+    param($Player, [int]$Reach = 80, [bool]$Fallback = $true)
+
+    $p = $Player
+    $mi = New-Object PipFade.Win+MONITORINFO
+    $mi.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($mi)
+    $mon = [PipFade.Win]::MonitorFromWindow($p.Handle, 2)  # MONITOR_DEFAULTTONEAREST
+    $w = $null
+    if ($mon -ne [IntPtr]::Zero -and [PipFade.Win]::GetMonitorInfo($mon, [ref]$mi)) {
+        $w = $mi.rcWork
+    } else {
+        # The window handle was not good enough to ask about, but the rect it
+        # reported still says which screen it is on. Falling back to the square
+        # it occupies keeps snapping working on a player that is mid-transition,
+        # when its handle briefly belongs to no monitor.
+        $cx = $p.X + [int]($p.W / 2)
+        $cy = $p.Y + [int]($p.H / 2)
+        $scr = [System.Windows.Forms.Screen]::FromPoint([System.Drawing.Point]::new($cx, $cy))
+        if (-not $scr) {
+            if ($Fallback -and $script:Panel) { $script:Panel.SetStatus('could not read the screen', $true) }
+            return $null
+        }
+        $wa = $scr.WorkingArea
+        $w = [pscustomobject]@{ L = $wa.Left; T = $wa.Top; R = $wa.Right; B = $wa.Bottom }
+    }
+    $left = $p.X - $w.L
+    $right = $w.R - ($p.X + $p.W)
+    $top = $p.Y - $w.T
+    $bottom = $w.B - ($p.Y + $p.H)
+
+    # How near an edge counts as "meaning this one". Wide enough to catch a
+    # player the user dragged roughly into place, narrow enough that the middle
+    # of the screen is not snapped to something they did not ask for.
+    $nearX = [Math]::Min($left, $right) -le $Reach
+    $nearY = [Math]::Min($top, $bottom) -le $Reach
+
+    $x = $p.X
+    $y = $p.Y
+    if ($nearX) { $x = if ($left -le $right) { $w.L } else { $w.R - $p.W } }
+    if ($nearY) { $y = if ($top -le $bottom) { $w.T } else { $w.B - $p.H } }
+    if (-not $nearX -and -not $nearY) {
+        if (-not $Fallback) { return $null }
+        # Nothing is close, so honour the nearest edge of the four rather than
+        # doing nothing: the key was pressed to move the window.
+        $all = @(
+            @{ D = $left; Axis = 'x'; V = $w.L },
+            @{ D = $right; Axis = 'x'; V = $w.R - $p.W },
+            @{ D = $top; Axis = 'y'; V = $w.T },
+            @{ D = $bottom; Axis = 'y'; V = $w.B - $p.H }
+        ) | Sort-Object { $_.D }
+        if ($all[0].Axis -eq 'x') { $x = $all[0].V } else { $y = $all[0].V }
+    }
+
+    if ($x -eq $p.X -and $y -eq $p.Y) { return $null }
+    return [pscustomobject]@{ X = [int]$x; Y = [int]$y; W = [int]$p.W; H = [int]$p.H }
+}
+
+# Moves a player to the rect and keeps everything that remembers its place in
+# step, so a locked frame does not pull it straight back and the settle-save
+# persists the new position.
+function Set-PlayerRect($Player, $Rect) {
+    $p = $Player
+    $key = '0x{0:X}' -f $p.Handle.ToInt64()
+    [PipFade.Finder]::Move($p.Handle, $Rect.X, $Rect.Y, $Rect.W, $Rect.H)
+    $script:Known[$key] = @{
+        Rect     = [pscustomobject]@{ X = $Rect.X; Y = $Rect.Y; W = $Rect.W; H = $Rect.H }
+        SettleAt = [DateTime]::UtcNow
+        Proc     = $p.Proc
+        Snapped  = $true
+    }
+    if ($script:Config.Locked) {
+        $script:LockRects[$key] = [pscustomobject]@{ X = $Rect.X; Y = $Rect.Y; W = $Rect.W; H = $Rect.H }
+    }
+    $script:Dirty = $true
+}
+
+# The snap key: put the player flush against its monitor's work area.
+function Invoke-Snap {
+    $p = @(Get-Players) | Select-Object -First 1
+    if (-not $p) {
+        if ($script:Panel) { $script:Panel.SetStatus('no player to snap', $true) }
+        return
+    }
+    $r = Get-SnapRect $p 80 $true
+    if (-not $r) { return }
+    $script:NudgeRepeat = @{}
+    Set-PlayerRect $p $r
+    Sync-Strip
+}
+
 function Set-LiveLock([bool]$on) {
     $script:Config.Locked = $on
     Save-Config $script:Config
@@ -4286,7 +4513,8 @@ function Sync-Panel {
         (Test-StartAtLogin),
         [bool]$script:Config.HoverControls,
         ($script:Config.HideMode -eq 'hold'),
-        [bool]$script:Config.Locked)
+        [bool]$script:Config.Locked,
+        [bool]$script:Config.SnapAuto)
     Sync-Keys
 }
 
@@ -4796,7 +5024,10 @@ function Step {
 
         $isNew = -not $script:Known.ContainsKey($key)
         if ($isNew) {
-            $script:Known[$key] = @{ Rect = $p; SettleAt = $now; Proc = $p.Proc }
+            # Snapped starts true: a player that has just appeared is wherever the
+            # browser put it, and pulling it flush the moment it opens would fight
+            # the remembered geometry. Only a move by the hand turns it on.
+            $script:Known[$key] = @{ Rect = $p; SettleAt = $now; Proc = $p.Proc; Snapped = $true }
             Apply-ToPlayer $p
             continue
         }
@@ -4829,14 +5060,35 @@ function Step {
             # the user is moving or resizing it: wait for it to settle, then save
             $prev.Rect = $rect
             $prev.SettleAt = $now
-        } elseif ($script:Config.RememberGeometry) {
+            $prev.Snapped = $false
+        } else {
             $idle = ($now - $prev.SettleAt).TotalMilliseconds
-            if ($idle -gt 700) {
-                $saved = $script:Config.Geometry[(Get-GeometryKey $p.Proc)]
-                if (-not $saved -or $saved.X -ne $rect.X -or $saved.Y -ne $rect.Y -or
-                    $saved.W -ne $rect.W -or $saved.H -ne $rect.H) {
-                    Save-Geometry $script:Config $p.Proc $rect
-                    Save-Config $script:Config
+
+            # Automatic snapping. Once the hand has stopped, a window that came to
+            # rest near an edge goes flush against it; one left in the middle of
+            # the screen is left alone, because only an approach means "this edge".
+            # The flag stops the second look: after the snap the window is already
+            # flush, and re-measuring every pass for the rest of the session would
+            # be work for nothing.
+            if ($script:Config.SnapAuto -and -not $script:Config.Locked -and
+                $idle -gt 220 -and -not $prev.Snapped) {
+                $prev.Snapped = $true
+                $snap = Get-SnapRect $p 80 $false
+                if ($snap) {
+                    Set-PlayerRect $p $snap
+                    Sync-Strip
+                    continue
+                }
+            }
+
+            if ($script:Config.RememberGeometry) {
+                if ($idle -gt 700) {
+                    $saved = $script:Config.Geometry[(Get-GeometryKey $p.Proc)]
+                    if (-not $saved -or $saved.X -ne $rect.X -or $saved.Y -ne $rect.Y -or
+                        $saved.W -ne $rect.W -or $saved.H -ne $rect.H) {
+                        Save-Geometry $script:Config $p.Proc $rect
+                        Save-Config $script:Config
+                    }
                 }
             }
         }
@@ -4888,7 +5140,7 @@ function Install-Hotkeys {
         }
     }
 
-    foreach ($name in @('down', 'up', 'solid', 'click', 'pick', 'panel', 'reset', 'geometry', 'lock', 'hover', 'ontop', 'hide', 'quit')) {
+    foreach ($name in @('down', 'up', 'solid', 'click', 'pick', 'panel', 'reset', 'geometry', 'lock', 'nudge', 'snap', 'hover', 'ontop', 'hide', 'quit')) {
         & $bind $name $script:Config.Hotkeys.$name
     }
     # Hold-to-hide polls the key itself, so the virtual key is remembered.
@@ -4964,6 +5216,16 @@ function Invoke-Hotkey([string]$action) {
                 $script:Panel.SetStatus($(if ($script:Config.Locked) { 'frame locked where it is' } else { 'frame free again' }), $false)
             }
         }
+        'nudge' {
+            Set-LiveNudge
+        }
+        'snap' {
+            Invoke-Snap
+            if ($script:Panel) {
+                $p = @(Get-Players) | Select-Object -First 1
+                $script:Panel.SetStatus($(if ($p) { 'snapped to the nearest edge' } else { 'no player to snap' }), $false)
+            }
+        }
         'hover' {
             $script:Config.HoverControls = -not $script:Config.HoverControls
             Request-Save
@@ -5000,6 +5262,7 @@ function Apply-Preset([int]$index) {
     $cfg.RememberGeometry = [bool]$p.RememberGeometry
     $cfg.AutoApply = [bool]$p.AutoApply
     $cfg.Locked = [bool]$p.Locked
+    $cfg.SnapAuto = [bool]$p.SnapAuto
     if (@('toggle', 'hold') -contains [string]$p.HideMode) { $cfg.HideMode = [string]$p.HideMode }
 
     Request-Save
@@ -5031,6 +5294,7 @@ function Save-Preset([int]$index, [string]$name) {
     $p.RememberGeometry = [bool]$cfg.RememberGeometry
     $p.AutoApply = [bool]$cfg.AutoApply
     $p.Locked = [bool]$cfg.Locked
+    $p.SnapAuto = [bool]$cfg.SnapAuto
     $p.HideMode = [string]$cfg.HideMode
     Save-Config $cfg
     Sync-Keys
@@ -5051,6 +5315,7 @@ function Add-Preset {
         RememberGeometry = [bool]$cfg.RememberGeometry
         AutoApply        = [bool]$cfg.AutoApply
         Locked           = [bool]$cfg.Locked
+        SnapAuto         = [bool]$cfg.SnapAuto
         HideMode         = [string]$cfg.HideMode
     }
     $slot = $cfg.Presets.Count
@@ -5202,6 +5467,15 @@ function Show-Panel {
             Set-LiveLock $script:Panel.LockSwitch.On
             $script:Panel.SetStatus($(if ($script:Config.Locked) { 'frame locked where it is' } else { 'frame free again' }), $false)
         })
+        $panel.SnapSwitch.add_Toggled({
+            if ($script:Syncing) { return }
+            $script:Config.SnapAuto = $script:Panel.SnapSwitch.On
+            Save-Config $script:Config
+            # Every live player counts as already settled: turning the switch on
+            # must not yank a window that has been sitting in a corner all along.
+            foreach ($key in @($script:Known.Keys)) { $script:Known[$key].Snapped = $true }
+            $script:Panel.SetStatus($(if ($script:Config.SnapAuto) { 'players come to rest against edges' } else { 'players stay where they are put' }), $false)
+        })
         $panel.AutoSwitch.add_Toggled({
             if ($script:Syncing) { return }
             $script:Config.AutoApply = $script:Panel.AutoSwitch.On
@@ -5319,6 +5593,7 @@ function Describe-Preset($preset) {
     if (-not $preset.KeepOnTop) { $bits += 'not on top' }
     if (-not $preset.AutoApply) { $bits += 'opaque until applied' }
     if ($preset.Locked) { $bits += 'frame locked' }
+    if ($preset.SnapAuto) { $bits += 'snaps to edges' }
     if ([string]$preset.HideMode -eq 'hold') { $bits += 'hold to hide' }
     # A plain comma: this string is drawn by GDI with a system font, and the
     # typographic separators that look nicer in a text editor arrive as mojibake
@@ -5619,8 +5894,11 @@ try {
                     ($now - $script:MovedAt).TotalMilliseconds -lt 400 -or
                     $visible -or $near)
         # Hold-to-hide has to notice the key coming up within a frame, so the
-        # wait shrinks while a hold is in progress.
+        # wait shrinks while a hold is in progress. The nudge window needs the
+        # same treatment: the arrow keys are read here, so the loop has to come
+        # back often enough to feel like a key press rather than a timer.
         $holding = ($script:Config.HideMode -eq 'hold') -and ($script:HoldActive -or $script:HiddenFor -ne [IntPtr]::Zero)
+        $nudging = ($script:NudgeUntil -ne [DateTime]::MinValue)
         $animating = ($script:Strip -and $script:Strip.Animating)
         # Almost always a full second, because nothing actually waits on this
         # number. What the budget controls is how often PowerShell pays for a
@@ -5634,7 +5912,14 @@ try {
         # gone. That state is transient, so the cost is bounded.
         $wait = 1000
         if ($visible) { $wait = 60 }
-        if ($holding -or $script:StripEntry -or $animating) { $wait = 16 }
+        if ($holding -or $script:StripEntry -or $animating -or $nudging) { $wait = 16 }
+        # A pending snap has to come back around the time it is due, or the
+        # window it is waiting to place stays put until the next message
+        # arrives - which, with the pointer still, may be a second.
+        if ($script:SnapAt -ne [DateTime]::MinValue) {
+            $left = ($script:SnapAt - [DateTime]::UtcNow).TotalMilliseconds
+            $wait = [int][Math]::Max(16, [Math]::Min(260, $left + 20))
+        }
         # Two different waits, because they do different jobs. While something is
         # happening the loop must come back the moment a message arrives (a click
         # on the bar, a key going up), so it waits on the message queue. While
@@ -5661,6 +5946,14 @@ try {
                 # cursor), so reacting to all of them would make the bar flicker.
                 if (Test-PlayerHandle $movedHwnd) {
                     $script:MovedAt = [DateTime]::UtcNow
+                    # Automatic snapping should happen just after the hand stops,
+                    # not on the next three-second sweep: a window that waits
+                    # seconds to click into place reads as a glitch. Pushing the
+                    # deadline out on every move is what makes it fire once, at
+                    # the end of the drag rather than during it.
+                    if ($script:Config.SnapAuto -and -not $script:Config.Locked) {
+                        $script:SnapAt = $script:MovedAt.AddMilliseconds(260)
+                    }
                 }
             }
         }
@@ -5677,7 +5970,12 @@ try {
         $sweepDue = ($now - $script:LastFull).TotalMilliseconds -gt 3000
         # a raise scheduled by a foreground change needs its own pass when due
         $raiseDue = ($script:RaiseAt -ne [DateTime]::MinValue -and $now -ge $script:RaiseAt)
-        if ($script:Dirty -or $sweepDue -or $raiseDue) {
+        # A snap due just after the hand stopped needs its own pass for the same
+        # reason a raise does: waiting for the sweep would put the window in
+        # place a second or two later than the drag that moved it.
+        $snapDue = ($script:SnapAt -ne [DateTime]::MinValue -and $now -ge $script:SnapAt)
+        if ($snapDue) { $script:SnapAt = [DateTime]::MinValue }
+        if ($script:Dirty -or $sweepDue -or $raiseDue -or $snapDue) {
             $script:Dirty = $false
             $script:LastFull = $now
             Step
@@ -5692,6 +5990,7 @@ try {
         # Hold-to-hide is the one thing that needs frequent checking while a key
         # is down; it returns immediately in toggle mode.
         Step-HoldHide
+        Step-Nudge
 
         Flush-Save
     }

@@ -73,6 +73,14 @@ inherits it at every size.
   window is already open, so its arrival shortens the page and re-spaces the rows
   above it rather than floating over them. When there is no news the row is not
   there and neither is the space: a reserved empty strip would be furniture.
+- Nine switch rows on the Controls page. The ninth ("Snap to edges when moved")
+  sits directly under "Lock the frame" because both answer the same question: what
+  decides where the frame ends up. Lock holds a position against everyone; snap
+  moves it to a position of its own accord.
+- Snapping is a correction, not a magnet. A player is only pulled flush when it
+  comes to rest within 80px of an edge, or when the snap key is pressed. A window
+  left in the middle of the screen stays exactly where the hand put it, because a
+  window that moves on its own is worse than one that is three pixels off.
 
 ## Motion
 
