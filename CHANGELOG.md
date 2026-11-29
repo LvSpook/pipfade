@@ -3,6 +3,41 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.4.2
+
+Three things that were quietly wrong, and one that was missing.
+
+### The frame stays hidden when it is hidden
+
+- **Hiding a player while automatic snapping was on used to make it flash
+  back** in the top-left corner a second later. A hidden player is parked past
+  every monitor, where it is still a normal, visible window — so the snap pass
+  measured a gap of thirty-two thousand pixels to the left edge, decided the
+  player was pressed against it, and helpfully moved it into the corner. Parked
+  players are no longer treated as players, and a window that is not on a monitor
+  at all is never snapped.
+
+### The taskbar no longer draws over the frame
+
+- **A player sitting against the bottom of the screen was covered by the
+  taskbar** along its lower edge, and stayed that way. The check that decides
+  whether a player has been covered only looked at the middle of the window, so
+  a taskbar clipping ten pixels off the bottom read as "nothing in front of it".
+  Any overlap worth the name now counts, which is what brings the frame back.
+
+### Open in the tray
+
+- **New switch: "Open in the tray".** With it on, launching pipfade leaves the
+  settings window closed and the app sitting in the tray, ready. The panel is
+  still one click away from the tray icon, the `Ctrl+Alt+P` binding, or the
+  hover bar, and the switch takes effect on the next launch rather than
+  closing the window it was just switched in.
+
+### Smaller
+
+- The Controls tab carries ten switches now, so the rows sit at 23px instead of
+  28px and every one still fits without a scrollbar.
+
 ## What's New in v1.4.1
 
 A bottom that means the bottom.
