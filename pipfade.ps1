@@ -389,6 +389,12 @@ namespace PipFade
         public static bool IsPlayer(IntPtr h)
         {
             if (h == IntPtr.Zero || !Win.IsWindow(h) || !Win.IsWindowVisible(h)) return false;
+            // A hidden player is parked past every monitor, where it is still a
+            // visible window of the right size. Treating it as a player means the
+            // snap pass sees a window 32000 pixels from the left edge, decides it
+            // is flush against it, and pulls it into the top-left corner: the
+            // player reappears instead of staying hidden.
+            if (_parked.ContainsKey(h)) return false;
 
             StringBuilder cls = new StringBuilder(256);
             Win.GetClassName(h, cls, 256);
@@ -722,8 +728,20 @@ namespace PipFade
                     if (pid != ownPid)
                     {
                         Win.RECT r;
-                        if (Win.GetWindowRect(w, out r) &&
-                            cx >= r.L && cx < r.R && cy >= r.T && cy < r.B) return true;
+                        if (Win.GetWindowRect(w, out r))
+                        {
+                            // The centre is the common case, but a player parked
+                            // against the bottom of the screen is covered by the
+                            // taskbar along its lower edge only: the middle still
+                            // shows picture, so testing the centre alone said
+                            // "not covered" and left the taskbar drawn over the
+                            // bottom of the frame. Any overlap worth the name
+                            // counts, because the raise is what puts it back.
+                            if (cx >= r.L && cx < r.R && cy >= r.T && cy < r.B) return true;
+                            int ox = Math.Min(pr.R, r.R) - Math.Max(pr.L, r.L);
+                            int oy = Math.Min(pr.B, r.B) - Math.Max(pr.T, r.T);
+                            if (ox > 0 && oy > 0 && ox * oy >= 256) return true;
+                        }
                     }
                 }
                 w = Win.GetWindow(w, 3);
@@ -739,7 +757,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.4.1'
+$script:Version = '1.4.2'
 
 $script:LatestVersion = $null
 
@@ -776,6 +794,10 @@ function New-DefaultConfig {
         # one, which legitimately has negative coordinates.
         PanelX           = -999999
         PanelY           = -999999
+        # Open straight into the tray instead of showing the settings window.
+        # Off by default: a first run that shows nothing looks like a failed
+        # launch, and the panel is how someone finds out what the app does.
+        StartMinimised   = $false
         HideMode         = 'toggle'
         Hotkeys          = New-DefaultHotkeys
         Presets          = New-DefaultPresets
@@ -852,7 +874,7 @@ function Get-Config {
     } catch {
         return $cfg
     }
-    foreach ($name in @('Alpha', 'ClickThrough', 'AutoApply', 'RememberGeometry', 'HoverControls', 'KeepOnTop', 'Locked', 'SnapAuto', 'PanelX', 'PanelY')) {
+    foreach ($name in @('Alpha', 'ClickThrough', 'AutoApply', 'RememberGeometry', 'HoverControls', 'KeepOnTop', 'Locked', 'SnapAuto', 'StartMinimised', 'PanelX', 'PanelY')) {
         if ($null -ne $raw.PSObject.Properties[$name]) { $cfg.$name = $raw.$name }
     }
     if ($raw.PSObject.Properties['HideMode'] -and $raw.HideMode) {
@@ -3318,7 +3340,8 @@ namespace PipFadeUI
     public class PanelForm : Form
     {
         public OpacitySlider Slider;
-        public Switch ClickSwitch, GeometrySwitch, LockSwitch, SnapSwitch, AutoSwitch, KeepTopSwitch, StartupSwitch, HoverSwitch, HoldSwitch;
+        public Switch ClickSwitch, GeometrySwitch, LockSwitch, SnapSwitch, AutoSwitch, KeepTopSwitch, StartupSwitch,
+                      TrayStartSwitch, HoverSwitch, HoldSwitch;
         public UpdateNotice Notice;
         public Action OpenDownload;
         // Whether the notice row is occupying layout space. Separate from
@@ -3596,16 +3619,18 @@ namespace PipFadeUI
             int rowX = left + (inner - rowW) / 2;
             Slider.Bounds = new Rectangle(rowX, 4, rowW, 58);
 
-            // Nine rows sharing the space under the slider, spaced from the page
+            // Ten rows sharing the space under the slider, spaced from the page
             // height so the group fills the tab rather than crowding its top.
-            // The floor drops when the update row is on screen: that row is real
-            // estate taken from the page, and nine rows at the old minimum
-            // would push the last switch under the strip.
+            // The pitch is whatever makes ten fit, so the tab is not allowed to
+            // hide a switch: the floor is set from the room that actually
+            // exists rather than from a number chosen for nine.
             int room = pageH - 78;
-            int pitch = Math.Max(NoticeActive ? 25 : 27, Math.Min(38, room / 9));
+            int count = 10;
+            int pitch = Math.Max(NoticeActive ? 23 : 25, Math.Min(38, room / count));
             Switch[] list = new Switch[] { ClickSwitch, GeometrySwitch, LockSwitch, SnapSwitch,
-                                           AutoSwitch, KeepTopSwitch, StartupSwitch, HoverSwitch, HoldSwitch };
-            int swH = NoticeActive ? 24 : 26;
+                                           AutoSwitch, KeepTopSwitch, StartupSwitch, TrayStartSwitch,
+                                           HoverSwitch, HoldSwitch };
+            int swH = NoticeActive ? 21 : 23;
             int y = 68;
             foreach (Switch s in list)
             {
@@ -3763,8 +3788,9 @@ namespace PipFadeUI
             AutoSwitch = AddSwitch(PageControls, "Apply when a player opens", true, 192);
             KeepTopSwitch = AddSwitch(PageControls, "Always on top", true, 223);
             StartupSwitch = AddSwitch(PageControls, "Start with Windows", false, 254);
-            HoverSwitch = AddSwitch(PageControls, "Controls on hover", true, 285);
-            HoldSwitch = AddSwitch(PageControls, "Hide key holds, not toggles", false, 316);
+            TrayStartSwitch = AddSwitch(PageControls, "Open in the tray", false, 285);
+            HoverSwitch = AddSwitch(PageControls, "Controls on hover", true, 316);
+            HoldSwitch = AddSwitch(PageControls, "Hide key holds, not toggles", false, 347);
         }
 
         Switch AddSwitch(Panel page, string label, bool on, int y)
@@ -4140,9 +4166,9 @@ namespace PipFadeUI
             LayoutAll();
         }
 
-        public void SyncControls(int alpha, bool click, bool geo, bool auto, bool keepTop, bool startup, bool hover, bool holdHide, bool locked, bool snapAuto)
+        public void SyncControls(int alpha, bool click, bool geo, bool auto, bool keepTop, bool startup, bool hover, bool holdHide, bool locked, bool snapAuto, bool trayStart)
         {
-            if (InvokeRequired) { BeginInvoke((MethodInvoker)delegate { SyncControls(alpha, click, geo, auto, keepTop, startup, hover, holdHide, locked, snapAuto); }); return; }
+            if (InvokeRequired) { BeginInvoke((MethodInvoker)delegate { SyncControls(alpha, click, geo, auto, keepTop, startup, hover, holdHide, locked, snapAuto, trayStart); }); return; }
             Syncing = true;
             try
             {
@@ -4154,6 +4180,7 @@ namespace PipFadeUI
                 AutoSwitch.On = auto;
                 KeepTopSwitch.On = keepTop;
                 StartupSwitch.On = startup;
+                TrayStartSwitch.On = trayStart;
                 HoverSwitch.On = hover;
                 HoldSwitch.On = holdHide;
             }
@@ -4436,6 +4463,15 @@ function Get-SnapRect {
     $top = $p.Y - $w.T
     $bottom = $w.B - ($p.Y + $p.H)
 
+    # A window that is not on this screen at all must never be snapped: its gaps
+    # are thousands of pixels, which reads as "flush against an edge" and would
+    # drag it into a corner. That is the shape of a parked player, or of one
+    # mid-transition between monitors, and neither should be moved by a pass that
+    # was only tidying up where a hand left something.
+    $ox = [Math]::Min($w.R, $p.X + $p.W) - [Math]::Max($w.L, $p.X)
+    $oy = [Math]::Min($w.B, $p.Y + $p.H) - [Math]::Max($w.T, $p.Y)
+    if ($ox -lt 32 -or $oy -lt 32) { return $null }
+
     # How near an edge counts as "meaning this one". Wide enough to catch a
     # player the user dragged roughly into place, narrow enough that the middle
     # of the screen is not snapped to something they did not ask for.
@@ -4521,7 +4557,8 @@ function Sync-Panel {
         [bool]$script:Config.HoverControls,
         ($script:Config.HideMode -eq 'hold'),
         [bool]$script:Config.Locked,
-        [bool]$script:Config.SnapAuto)
+        [bool]$script:Config.SnapAuto,
+        [bool]$script:Config.StartMinimised)
     Sync-Keys
 }
 
@@ -5529,6 +5566,15 @@ function Show-Panel {
             $script:Config.HideMode = if ($script:Panel.HoldSwitch.On) { 'hold' } else { 'toggle' }
             Save-Config $script:Config
         })
+        # Whether the panel opens on launch. It changes what the next start does,
+        # not this one: closing the window someone just switched it in would be
+        # answering a question they did not ask.
+        $panel.TrayStartSwitch.add_Toggled({
+            if ($script:Syncing) { return }
+            $script:Config.StartMinimised = [bool]$script:Panel.TrayStartSwitch.On
+            Save-Config $script:Config
+            $script:Panel.SetStatus($(if ($script:Config.StartMinimised) { 'the panel stays in the tray next launch' } else { 'the panel opens next launch' }), $false)
+        })
         $panel.KeysChanged = { Save-Keys }
         # The presets tab edits names and keys in place, but what a preset holds is
         # whatever the player looks like when the arrow is pressed. That is why
@@ -5858,7 +5904,7 @@ if (-not $script:Watcher.Start()) {
     Write-Host 'window watcher unavailable; falling back to polling.'
 }
 
-if (-not $Tray) { Show-Panel }
+if (-not $Tray -and -not $script:Config.StartMinimised) { Show-Panel }
 
 # Catch anything that was already open before the hook was installed. Without
 # this, a player that is on screen when pipfade starts waits for the one-second

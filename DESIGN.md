@@ -66,17 +66,25 @@ inherits it at every size.
 - No polling for the pointer. The resident loop sleeps on the message queue, and
   a native watch reports the pointer arriving on a player and leaving it, so a
   still pointer costs nothing and an arriving one is seen within 25ms.
-- 18px page margin, 8px vertical rhythm between switch rows (28px rows).
+- 18px page margin, 8px vertical rhythm between switch rows (23px rows).
 - One-pixel strokes, never two: a doubled edge reads as a seam.
 - The update row is 324×28, the full column, sitting in the 10px gap above the
   footer divider. It is the only element in the panel that appears after the
   window is already open, so its arrival shortens the page and re-spaces the rows
   above it rather than floating over them. When there is no news the row is not
   there and neither is the space: a reserved empty strip would be furniture.
-- Nine switch rows on the Controls page. The ninth ("Snap to edges when moved")
-  sits directly under "Lock the frame" because both answer the same question: what
-  decides where the frame ends up. Lock holds a position against everyone; snap
-  moves it to a position of its own accord.
+- Ten switch rows on the Controls page. "Snap to edges when moved" sits directly
+  under "Lock the frame" because both answer the same question: what decides where
+  the frame ends up. Lock holds a position against everyone; snap moves it to a
+  position of its own accord. "Open in the tray" sits with "Start with Windows",
+  because both answer when the app appears rather than how a player looks. Ten
+  rows at 360×470 leave 23px of pitch and a 23px row: tighter than the eight-row
+  panel had, and still the smallest step the 8.75pt label and its 18px pill can
+  share without crowding.
+- A switch that changes the next launch acts on the next launch. "Open in the tray"
+  does not close the window it was just switched in: answering a question nobody
+  asked is not feedback, and someone who wants it gone now has the minimise button
+  and the tray menu.
 - Snapping is a correction, not a magnet. A player is only pulled flush when it
   comes to rest within 80px of an edge, or when the snap key is pressed. A window
   left in the middle of the screen stays exactly where the hand put it, because a

@@ -71,6 +71,7 @@ remember exactly how you left it.
 - Four presets, each holding every setting, each with its own shortcut
 - A long binding or preset name left clipped says the rest of itself on hover
 - Tray icon with a dark menu that matches the panel
+- Opens straight into the tray if you would rather it never showed the panel
 - Starts with Windows, no console flash
 - Costs nothing to leave running: under 0.7% of one core, and most seconds at zero
 - Tells you when there is a newer version, with a link to the release notes
