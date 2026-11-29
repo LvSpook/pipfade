@@ -30,15 +30,25 @@ running a script, not a mass-market installer audience.
 - Ships as plain PowerShell 5.1+ with no installer, no dependencies, no account.
 - Single instance (global mutex); one tray icon; one settings file next to the
   script (`pipfade.config.json`).
-- Detection is event-driven (`SetWinEventHook`), with a one-second sweep as a
+- Detection is event-driven (`SetWinEventHook`), with a three-second sweep as a
   backstop. It never touches ordinary browser windows or its own windows.
-- Defaults: opacity 205/255, remember geometry on, apply on open on, always on
-  top on, hover controls on, hide key toggles, frame lock off.
+- Defaults: opacity 255/255 (fully solid until you choose otherwise), remember
+  geometry on, apply on open on, always on
+  top on, hover controls on, hide key toggles, frame lock off, automatic snapping
+  off, open in the tray off.
 - Minimum opacity 40/255 (~16%) on purpose: an invisible window cannot be
   grabbed again.
-- 13 configurable hotkeys, all Ctrl+Alt based, plus four preset slots.
+- 15 configurable hotkeys, all Ctrl+Alt based, plus four preset slots.
 - A frame lock exists, and is honest about its limits: it puts a moved window
   back rather than preventing the move.
+- Snapping measures the monitor, not the work area, so "flush to the bottom"
+  means the bottom of the screen even with a taskbar on it.
+- A hidden player is parked past every monitor rather than hidden with
+  `ShowWindow`, because the browser ends a picture-in-picture session by
+  destroying its own window and cannot do that for a window it believes is gone.
+- The optional companion userscript (`pipfade-companion.user.js`) is the one
+  piece that runs inside the page: the window belongs to the browser, so only the
+  page can hand it to a different `<video>`.
 
 ## Constraints that shape the interface
 
@@ -55,6 +65,7 @@ running a script, not a mass-market installer audience.
 | `docs/index.html` | Read | Static project page on GitHub Pages |
 | `pipfade.ps1` panel | Operate | Settings UI, drawn in GDI+ |
 | `pipfade.ps1` hover bar | Operate | In-player control strip |
+| `pipfade-companion.user.js` | Operate, optional | Runs inside the page in Tampermonkey or Violentmonkey; the only part of the project that can reach web content |
 
 ## Voice
 
