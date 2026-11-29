@@ -47,7 +47,7 @@ remember exactly how you left it.
 
 **Layout**
 
-- Each player remembers its position, and its size when the video is the same shape
+- Each player remembers its position and a size that is re-cut to the shape of the video it is showing
 - Lock the frame so a stray drag cannot undo an arrangement
 - Nudge with the arrow keys to land on an exact pixel
 - Snap flush to a screen edge or corner, by key or on its own
@@ -143,6 +143,13 @@ A key pressed without Ctrl or Alt is refused, because a bare letter would be swa
 system-wide. Keypad digits cannot take Shift while NumLock is on: Windows turns that
 into the arrow key before any program sees it, so the box says so instead of storing a
 shortcut that would never fire.
+
+**A remembered size.** Each player remembers how much of the desktop it covered, not
+the exact width and height. When the next video has a different shape, the saved size is
+re-cut to match it — same area, right proportions — so it opens about as large as you
+left it and without black bars down the sides. Brave already sizes a new mini player to
+the video it is showing, so the shape comes from the player itself rather than from a
+guess.
 
 **Nudging.** `Ctrl+Alt+M` hands the arrow keys to the player for four seconds, so a
 pixel-perfect position does not need the mouse. Tap for one pixel, hold to repeat, and
