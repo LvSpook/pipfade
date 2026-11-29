@@ -3,6 +3,34 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.0
+
+The picture now reaches the edge it is snapped to.
+
+### No more sliver
+
+- **Snapping was leaving a hairline of desktop along the edge it snapped to.**
+  The window itself landed exactly where it was asked to; the gap was inside it.
+  Chromium draws a two-pixel line of its own chrome inside every edge of a mini
+  player, and from outside the window there is nothing to paint over it. A player
+  snapped to an edge is now placed those two pixels past the screen edge, so the
+  line sits off-screen and the picture meets the border. Chromium's window has no
+  resize border and its DWM frame bounds match the window rect exactly, so hiding
+  the overhang costs nothing visible.
+- **The overhang is applied at 150% scaling too.** On a scaled display the window
+  manager rounds rects to whole physical pixels, and a position worked out in this
+  process's own (scaled) units lands up to a pixel off. Snapping now measures and
+  places in physical pixels, with the scale read from the window itself rather
+  than asked for, so the same code is right at 100%, 125%, 150% and 200%.
+- **Only the outer edge of the desktop is bled.** An edge shared with a second
+  monitor has another screen beside it; pushing the window across would leave the
+  sliver on this screen and hang the overhang over the neighbour.
+- **Restoring a remembered position, and holding a locked frame, both re-apply
+  the overhang.** A saved rect records where the window sits on screen, which is
+  two pixels shy of the border by design, so putting it back and stopping there
+  would undo the fix. A player restored to the middle of the screen is still left
+  exactly where it was put.
+
 ## What's New in v1.4.3
 
 Notes that were true of an older build, and are now true of this one.

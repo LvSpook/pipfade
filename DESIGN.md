@@ -93,6 +93,14 @@ inherits it at every size.
   sits on the bottom edge and covers the taskbar while it is there; the taskbar
   returns when the player leaves. Stopping at the top of the taskbar would put a
   strip of desktop under the picture, and the picture is the point.
+- A snapped edge is placed two physical pixels past the screen edge. Chromium
+  paints two pixels of its own chrome inside every edge of the window, and no
+  outside process can paint over them; the only way to have the picture meet the
+  border is to let that line fall off-screen. Two, not one, because the sweep on a
+  flat-colour clip showed the line was still half visible at one and fully gone at
+  two. The bleed is skipped on an edge shared with another monitor, where crossing
+  would only move the overhang onto the neighbour, and it is measured in physical
+  pixels so a scaled display gets the same two rather than a scaled approximation.
 
 ## Motion
 
