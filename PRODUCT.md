@@ -43,6 +43,11 @@ running a script, not a mass-market installer audience.
   back rather than preventing the move.
 - Snapping measures the monitor, not the work area, so "flush to the bottom"
   means the bottom of the screen even with a taskbar on it.
+- A snapped edge is set two physical pixels past the screen. Chromium paints two
+  pixels of its own chrome inside every edge of the player and nothing outside the
+  window can cover them, so the picture only reaches the border if that line falls
+  off-screen. The overhang is skipped on an edge shared with another monitor, and
+  is measured in physical pixels so a scaled display gets the same two.
 - A hidden player is parked past every monitor rather than hidden with
   `ShowWindow`, because the browser ends a picture-in-picture session by
   destroying its own window and cannot do that for a window it believes is gone.
