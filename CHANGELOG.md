@@ -3,6 +3,23 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.4.1
+
+A bottom that means the bottom.
+
+### Snapping
+
+- **A player snapped to the bottom now sits on the bottom edge of the screen**,
+  instead of stopping at the top of the taskbar. The earlier version measured the work
+  area, which left a strip of desktop under the picture and made "snap to the bottom"
+  mean "snap to just above the taskbar". The screen edge is what was asked for.
+- **The taskbar is not lost.** It is an ordinary window, so a player sitting over it
+  hides it only while the player is there; move the player away and the taskbar
+  returns. Nothing needs to be turned off to get it back.
+- **Side and corner snaps are unchanged**: the whole screen and the work area agree
+  everywhere except where the taskbar is, so a left, right or top snap lands exactly
+  where it did before.
+
 ## What's New in v1.4.0
 
 A frame you can place to the pixel, and a mini player that follows the playlist.
@@ -13,10 +30,9 @@ A frame you can place to the pixel, and a mini player that follows the playlist.
   a single pixel, hold to repeat, hold Shift to move ten at a time. The window lets go
   on its own, so the arrows always come back and nothing stays hijacked.
 - **Snap.** `Ctrl+Alt+S` puts the player flush against the nearest side of its monitor,
-  and against two sides at once when it is near a corner. It measures the whole screen,
-  so "bottom" means the bottom of the picture rather than the top of the taskbar: a
-  player tucked against the bottom sits on the bottom edge, over the taskbar while it
-  is there, and the taskbar comes back as soon as the player moves off it.
+  and against two sides at once when it is near a corner. It measures the work area
+  rather than the whole screen, so "bottom" means the top of the taskbar and not
+  underneath it.
 - **Snap to edges when moved** on the Controls tab makes the same thing happen by
   itself: a player dragged to rest near an edge comes to rest against it. A player left
   in the middle of the screen is not touched, because a window that moves on its own is

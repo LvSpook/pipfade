@@ -739,7 +739,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.4.0'
+$script:Version = '1.4.1'
 
 $script:LatestVersion = $null
 
