@@ -11,7 +11,7 @@
   fullscreen applications.
 
   A new player is picked up from a window event rather than a timer, so the
-  saved look is applied the instant it appears. A one-second sweep runs behind
+  saved look is applied the instant it appears. A three-second sweep runs behind
   that as a backstop.
 
     .\pipfade.ps1                 open the panel and keep watching
@@ -5907,7 +5907,7 @@ if (-not $script:Watcher.Start()) {
 if (-not $Tray -and -not $script:Config.StartMinimised) { Show-Panel }
 
 # Catch anything that was already open before the hook was installed. Without
-# this, a player that is on screen when pipfade starts waits for the one-second
+# this, a player that is on screen when pipfade starts waits for the three-second
 # sweep, and looks untouched for that long.
 $existing = Adopt-Existing
 if ($existing -gt 0) { Update-Status $existing }
