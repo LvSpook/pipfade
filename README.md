@@ -88,6 +88,7 @@ remember exactly how you left it.
 | `Start pipfade.vbs` | Double-click this the first time. Starts with no console flash. |
 | `Start pipfade.cmd` | The same thing in a console, if you would rather watch it start. |
 | `Restore mini player.cmd` | Puts the player back to normal and clears every saved setting. |
+| `pipfade-companion.user.js` | Optional userscript that hands the player to the next video. Never loaded by the app. |
 
 Unpack anywhere and double-click **Start pipfade.vbs**. It starts quietly, leaves one
 icon next to the clock, and writes **Start pipfade.lnk** next to itself on that first
