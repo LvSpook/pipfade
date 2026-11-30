@@ -47,6 +47,8 @@ running a script, not a mass-market installer audience.
   make; the larger steps exist for crossing a gap without a hundred presses.
 - Snapping measures the monitor, not the work area, so "flush to the bottom"
   means the bottom of the screen even with a taskbar on it.
+- Automatic snapping lands as the drag ends rather than on the next sweep: the
+  window is placed about a seventh of a second after the hand stops.
 - A snapped edge is set two physical pixels past the screen. Chromium paints two
   pixels of its own chrome inside every edge of the player and nothing outside the
   window can cover them, so the picture only reaches the border if that line falls

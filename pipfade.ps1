@@ -341,8 +341,12 @@ namespace PipFade
 
         List<IntPtr> _shown = new List<IntPtr>();
         bool _foregroundMoved;
-        bool _moved;
-        IntPtr _movedHwnd = IntPtr.Zero;
+        // Every window that moved since the last call, not just the last one.
+        // Recording only the latest loses a player the moment the clock in the
+        // tray, a playing video or the caret repaints after it: those raise the
+        // same event, and the caller then asks about a window that was never a
+        // player and drops the drag entirely.
+        List<IntPtr> _moved = new List<IntPtr>();
 
         public bool Start()
         {
@@ -362,8 +366,12 @@ namespace PipFade
             {
                 if (obj != (int)OBJID_WINDOW || child != 0) return;
                 if (hwnd == IntPtr.Zero) return;
-                _moved = true;
-                _movedHwnd = hwnd;
+                if (!_moved.Contains(hwnd))
+                {
+                    // Bounded: a burst of windows must not grow this without limit.
+                    if (_moved.Count >= 64) _moved.RemoveAt(0);
+                    _moved.Add(hwnd);
+                }
             };
 
             _hShow = Win.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
@@ -392,15 +400,14 @@ namespace PipFade
             return v;
         }
 
-        // True when some window moved or resized since the last call. The handle
-        // is reported so the caller can tell whether it was a player.
-        public bool TakeMoved(out IntPtr hwnd)
+        // Every window that moved or resized since the last call, so the caller
+        // can pick out the ones that were players.
+        public IntPtr[] TakeMoved()
         {
-            hwnd = _movedHwnd;
-            bool v = _moved;
-            _moved = false;
-            _movedHwnd = IntPtr.Zero;
-            return v;
+            if (_moved.Count == 0) return new IntPtr[0];
+            IntPtr[] a = _moved.ToArray();
+            _moved.Clear();
+            return a;
         }
 
         public void Dispose()
@@ -825,7 +832,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.2'
+$script:Version = '1.5.3'
 
 $script:LatestVersion = $null
 
@@ -4471,6 +4478,22 @@ $script:Players     = @()      # last detected players, for the hover strip
 $script:ForeMoved   = $false   # the foreground window changed
 $script:MovedAt     = [DateTime]::MinValue   # last time a window moved or resized
 $script:SnapAt      = [DateTime]::MinValue   # when a pending automatic snap is due
+# Set when that deadline comes due, so one pass in the loop can act on it before
+# it goes looking for what changed. Cleared by the pass that reads it.
+$script:SnapNow     = $false
+# The window whose drag armed that deadline. Only that one may be snapped: a
+# second player parked near an edge never asked to be moved, and the first
+# player the loop happened to reach is not necessarily the one that moved.
+$script:SnapFor     = [IntPtr]::Zero
+# The rect each handle was last seen at when its deadline was armed. A location
+# change that does not change the rect must not push the deadline out again, or
+# a window that re-asserts its position every frame would never be snapped at all.
+$script:SnapSeen    = @{}
+# How long the hand has to be still before an automatic snap fires. One number for
+# both places that ask the question - the hook that arms the deadline and the pass
+# that acts on it - because when they were 260 and 220 the two waits added up and a
+# window took the better part of a third of a second to click into place.
+$script:SnapSettleMs = 120
 $script:HiddenFor   = [IntPtr]::Zero         # player hidden by us, if any
 $script:HoldActive  = $false   # hide hotkey is being held down
 $script:HideVk      = 0        # virtual key of the hide hotkey, for hold mode
@@ -4861,6 +4884,9 @@ function Set-PlayerRect($Player, $Rect) {
     if ($script:Config.Locked) {
         $script:LockRects[$key] = $now
     }
+    # A deadline armed before this move was made would come due after it, and the
+    # pass it woke could only look at a window already in the right place.
+    $script:SnapAt = [DateTime]::MinValue
     $script:Dirty = $true
 }
 
@@ -5454,6 +5480,28 @@ function Step {
             }
         }
 
+        # The deadline the move hook arms is the moment the hand has been still
+        # long enough. Acting on it here, before the position is compared, is what
+        # makes a snap land just after a drag instead of on the next sweep: this
+        # pass is usually the first one to see the new position at all, so a check
+        # that lives further down reads it as "still moving" and then has nothing
+        # to come back for.
+        if ($script:SnapNow -and ($script:SnapFor -eq [IntPtr]::Zero -or $script:SnapFor -eq $h)) {
+            $script:SnapNow = $false
+            $script:SnapFor = [IntPtr]::Zero
+            if ($script:Config.SnapAuto -and -not $script:Config.Locked) {
+                $snap = Get-SnapRect $p 80 $false
+                $prev.Rect = $rect
+                $prev.SettleAt = $now
+                $prev.Snapped = $true
+                if ($snap) {
+                    Set-PlayerRect $p $snap
+                    Sync-Strip
+                    continue
+                }
+            }
+        }
+
         if ($prev.Rect.X -ne $rect.X -or $prev.Rect.Y -ne $rect.Y -or
             $prev.Rect.W -ne $rect.W -or $prev.Rect.H -ne $rect.H) {
             # the user is moving or resizing it: wait for it to settle, then save
@@ -5463,14 +5511,11 @@ function Step {
         } else {
             $idle = ($now - $prev.SettleAt).TotalMilliseconds
 
-            # Automatic snapping. Once the hand has stopped, a window that came to
-            # rest near an edge goes flush against it; one left in the middle of
-            # the screen is left alone, because only an approach means "this edge".
-            # The flag stops the second look: after the snap the window is already
-            # flush, and re-measuring every pass for the rest of the session would
-            # be work for nothing.
+            # Backstop for a snap the hook never armed - a player dragged while the
+            # watcher was restarting, or automatic snapping switched on with a
+            # window already at rest near an edge.
             if ($script:Config.SnapAuto -and -not $script:Config.Locked -and
-                $idle -gt 220 -and -not $prev.Snapped) {
+                $idle -ge $script:SnapSettleMs -and -not $prev.Snapped) {
                 $prev.Snapped = $true
                 $snap = Get-SnapRect $p 80 $false
                 if ($snap) {
@@ -5502,9 +5547,22 @@ function Step {
             }
             $script:Known.Remove($key)
             $script:Applied.Remove($key)
+            # The last-seen shape is per handle; without this a session that
+            # opens and closes players all evening would keep a stale entry for
+            # every one of them, and handle numbers get reused.
+            $script:SnapSeen.Remove($key)
             if ($script:StripFor -ne [IntPtr]::Zero -and ('0x{0:X}' -f $script:StripFor.ToInt64()) -eq $key) {
                 Dispose-Strip
             }
+        }
+    }
+
+    # A snap armed for a window that has since gone would otherwise stay due
+    # forever, and the flag would be re-examined on every pass with nothing to do.
+    if ($script:SnapNow -and $script:SnapFor -ne [IntPtr]::Zero) {
+        if (-not $live.ContainsKey('0x{0:X}' -f $script:SnapFor.ToInt64())) {
+            $script:SnapNow = $false
+            $script:SnapFor = [IntPtr]::Zero
         }
     }
 
@@ -5886,12 +5944,16 @@ function Show-Panel {
             $script:Config.NudgeStep = [int]$script:Panel.NudgeStep.Value
             Save-Config $script:Config
         })
-        $panel.NudgeStep.add_Announced({
+        # Announced is a plain delegate field, so it is assigned rather than
+        # subscribed: a field has no add_ accessor, and asking for one throws at
+        # the moment the panel is built - which is why double-clicking the tray
+        # icon produced an error dialog instead of a window.
+        $panel.NudgeStep.Announced = {
             param($text)
             if ($script:Syncing) { return }
             $step = [int]$script:Panel.NudgeStep.Value
             if ($script:Panel) { $script:Panel.SetStatus(("arrows move {0} px at a time, Shift {1}" -f $step, ($step * 10)), $false) }
-        })
+        }
         $panel.AutoSwitch.add_Toggled({
             if ($script:Syncing) { return }
             $script:Config.AutoApply = $script:Panel.AutoSwitch.On
@@ -6364,21 +6426,32 @@ try {
                 $script:ForeMoved = $true
                 $script:Dirty = $true
             }
-            $movedHwnd = [IntPtr]::Zero
-            if ($script:Watcher.TakeMoved([ref]$movedHwnd)) {
-                # Only a player's own movement matters. Every window in the
-                # system raises location changes (a playing video, a blinking
-                # cursor), so reacting to all of them would make the bar flicker.
-                if (Test-PlayerHandle $movedHwnd) {
-                    $script:MovedAt = [DateTime]::UtcNow
-                    # Automatic snapping should happen just after the hand stops,
-                    # not on the next three-second sweep: a window that waits
-                    # seconds to click into place reads as a glitch. Pushing the
-                    # deadline out on every move is what makes it fire once, at
-                    # the end of the drag rather than during it.
-                    if ($script:Config.SnapAuto -and -not $script:Config.Locked) {
-                        $script:SnapAt = $script:MovedAt.AddMilliseconds(260)
-                    }
+            # Every window in the system raises location changes (a playing video,
+            # a blinking cursor, the tray clock), so only the ones that are players
+            # are kept. A list rather than the last handle, because whatever raised
+            # the event most recently is usually not the one being dragged.
+            foreach ($movedHwnd in $script:Watcher.TakeMoved()) {
+                if (-not (Test-PlayerHandle $movedHwnd)) { continue }
+                # A location change that leaves the rect where it was is not a
+                # drag: Chromium re-asserts its window rect while a video plays,
+                # and treating that as movement would push the deadline out
+                # forever on a window nobody is touching.
+                $key = '0x{0:X}' -f $movedHwnd.ToInt64()
+                $d = [PipFade.Finder]::Describe($movedHwnd)
+                if ($d) {
+                    $shape = '{0},{1} {2}x{3}' -f $d.X, $d.Y, $d.W, $d.H
+                    if ($script:SnapSeen[$key] -eq $shape) { continue }
+                    $script:SnapSeen[$key] = $shape
+                }
+                $script:MovedAt = [DateTime]::UtcNow
+                # Automatic snapping should happen just after the hand stops,
+                # not on the next three-second sweep: a window that waits
+                # seconds to click into place reads as a glitch. Pushing the
+                # deadline out on every move is what makes it fire once, at
+                # the end of the drag rather than during it.
+                if ($script:Config.SnapAuto -and -not $script:Config.Locked) {
+                    $script:SnapAt = $script:MovedAt.AddMilliseconds($script:SnapSettleMs)
+                    $script:SnapFor = $movedHwnd
                 }
             }
         }
@@ -6399,7 +6472,10 @@ try {
         # reason a raise does: waiting for the sweep would put the window in
         # place a second or two later than the drag that moved it.
         $snapDue = ($script:SnapAt -ne [DateTime]::MinValue -and $now -ge $script:SnapAt)
-        if ($snapDue) { $script:SnapAt = [DateTime]::MinValue }
+        if ($snapDue) {
+            $script:SnapAt = [DateTime]::MinValue
+            $script:SnapNow = $true
+        }
         if ($script:Dirty -or $sweepDue -or $raiseDue -or $snapDue) {
             $script:Dirty = $false
             $script:LastFull = $now
