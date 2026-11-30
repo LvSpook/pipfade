@@ -3,6 +3,32 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.3
+
+Automatic snapping lands at the end of the drag, and opening the panel from the
+tray works again.
+
+- **Snapping is now immediate.** It used to be two waits stacked on each other: a
+  260ms deadline armed by the move hook, then a second quiet period inside the
+  sweep, which together took about half a second after the hand stopped. It is one
+  deadline of 120ms now, acted on by the very pass that sees it come due, so the
+  window clicks into the edge roughly 150ms after the drag ends - fast enough to
+  read as the gesture completing rather than as a correction arriving late.
+- **A drag is only ever acted on for the window that was dragged.** The move hook
+  reports every window that changes position, and it used to keep only the last
+  one, so a playing video or the tray clock repainting straight after a drag could
+  take the place of the player that actually moved. It now reports the whole batch
+  and the snap is tied to the handle whose drag armed it.
+- **A window re-asserting its own position is not a drag.** Chromium rewrites its
+  window rect while a video plays, which raised the event endlessly; a location
+  change that leaves the rect unchanged no longer pushes the deadline out, or a
+  player nobody was touching could never settle.
+- **Double-clicking the tray icon opens the panel again.** The nudge-step row
+  subscribed to a callback that is a plain delegate field rather than an event, so
+  building the panel threw an error dialog. It worked when the panel was opened by
+  hotkey only because the window was already built; the tray builds it on demand,
+  which is why that was the path that showed the fault.
+
 ## What's New in v1.5.2
 
 The nudge step is yours to set.

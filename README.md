@@ -170,7 +170,10 @@ so 125% or 150% looks no different from 100%.
 
 Turn on **Snap to edges when moved** on the Controls tab and it happens by itself
 whenever a player is dragged to rest near an edge; a player left in the middle of the
-screen stays exactly where it was put.
+screen stays exactly where it was put. It lands the moment your hand stops, not on the
+next sweep: the window is in place about a seventh of a second after the drag ends, so
+it reads as the player clicking into the edge rather than as a correction arriving
+late.
 
 ## 🔗 The companion userscript
 

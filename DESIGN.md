@@ -97,6 +97,11 @@ inherits it at every size.
   comes to rest within 80px of an edge, or when the snap key is pressed. A window
   left in the middle of the screen stays exactly where the hand put it, because a
   window that moves on its own is worse than one that is three pixels off.
+- An automatic snap lands when the drag ends, not on the next sweep. The location
+  hook arms a deadline 120ms out and pushes it out on every real movement, so it
+  comes due once, after the hand stops, and a pass acts on it before the position
+  is compared. Waiting for the three-second sweep put the window in place long
+  after the gesture that asked for it, which read as a glitch rather than as help.
 - Snapping measures the screen, not the work area. A player against the bottom
   sits on the bottom edge and covers the taskbar while it is there; the taskbar
   returns when the player leaves. Stopping at the top of the taskbar would put a
