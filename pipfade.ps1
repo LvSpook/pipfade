@@ -324,22 +324,29 @@ namespace PipFade
     {
         const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
         const uint EVENT_OBJECT_SHOW       = 0x8002;
+        const uint EVENT_OBJECT_HIDE       = 0x8003;
         const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
         const uint OBJID_WINDOW            = 0;
         const uint WINEVENT_OUTOFCONTEXT   = 0x0000;
         const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
         IntPtr _hShow = IntPtr.Zero;
+        IntPtr _hHide = IntPtr.Zero;
         IntPtr _hFore = IntPtr.Zero;
         IntPtr _hMove = IntPtr.Zero;
 
         // The delegates must be held in fields: if the GC collects them while
         // Windows still holds the pointer, the process dies on the next event.
         Win.WinEventProc _cbShow;
+        Win.WinEventProc _cbHide;
         Win.WinEventProc _cbFore;
         Win.WinEventProc _cbMove;
 
         List<IntPtr> _shown = new List<IntPtr>();
+        // Windows that went invisible. A parked player is never hidden by us, so
+        // a hide of a parked handle is the browser ending that session - and the
+        // park has to be given back before the next video is popped out.
+        List<IntPtr> _hidden = new List<IntPtr>();
         bool _foregroundMoved;
         // Every window that moved since the last call, not just the last one.
         // Recording only the latest loses a player the moment the clock in the
@@ -355,6 +362,16 @@ namespace PipFade
                 if (obj != (int)OBJID_WINDOW || child != 0) return;
                 if (hwnd == IntPtr.Zero) return;
                 _shown.Add(hwnd);
+            };
+            _cbHide = delegate(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint th, uint ti)
+            {
+                if (obj != (int)OBJID_WINDOW || child != 0) return;
+                if (hwnd == IntPtr.Zero) return;
+                if (!_hidden.Contains(hwnd))
+                {
+                    if (_hidden.Count >= 64) _hidden.RemoveAt(0);
+                    _hidden.Add(hwnd);
+                }
             };
             _cbFore = delegate(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint th, uint ti)
             {
@@ -376,6 +393,8 @@ namespace PipFade
 
             _hShow = Win.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
                 IntPtr.Zero, _cbShow, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            _hHide = Win.SetWinEventHook(EVENT_OBJECT_HIDE, EVENT_OBJECT_HIDE,
+                IntPtr.Zero, _cbHide, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             _hFore = Win.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
                 IntPtr.Zero, _cbFore, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             _hMove = Win.SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE,
@@ -410,12 +429,23 @@ namespace PipFade
             return a;
         }
 
+        // Handles that went invisible since the last call.
+        public IntPtr[] TakeHidden()
+        {
+            if (_hidden.Count == 0) return new IntPtr[0];
+            IntPtr[] a = _hidden.ToArray();
+            _hidden.Clear();
+            return a;
+        }
+
         public void Dispose()
         {
             if (_hShow != IntPtr.Zero) { Win.UnhookWinEvent(_hShow); _hShow = IntPtr.Zero; }
+            if (_hHide != IntPtr.Zero) { Win.UnhookWinEvent(_hHide); _hHide = IntPtr.Zero; }
             if (_hFore != IntPtr.Zero) { Win.UnhookWinEvent(_hFore); _hFore = IntPtr.Zero; }
             if (_hMove != IntPtr.Zero) { Win.UnhookWinEvent(_hMove); _hMove = IntPtr.Zero; }
             _cbShow = null;
+            _cbHide = null;
             _cbFore = null;
             _cbMove = null;
         }
@@ -703,6 +733,54 @@ namespace PipFade
             return _parked.ContainsKey(h);
         }
 
+        // The handles currently parked, so a pass can reconcile what a session
+        // left behind.
+        public static IntPtr[] ParkedHandles()
+        {
+            IntPtr[] list = new IntPtr[_parked.Count];
+            _parked.Keys.CopyTo(list, 0);
+            return list;
+        }
+
+        // True when a window is visible and sitting on a monitor. Only the browser
+        // can bring a parked window back on screen - this process never shows one
+        // - so for a parked handle it means the handle is in use again and the
+        // park belongs to an older session. Deliberately does not consult _parked:
+        // Release removes the record before deciding what to do with the rect.
+        public static bool VisibleOnScreen(IntPtr h)
+        {
+            if (!Win.IsWindow(h)) return false;
+            if (!Win.IsWindowVisible(h)) return false;
+            Win.RECT r;
+            if (!Win.GetWindowRect(h, out r)) return false;
+            Rectangle v = SystemInformation.VirtualScreen;
+            return r.R > v.Left && r.L < v.Right && r.B > v.Top && r.T < v.Bottom;
+        }
+
+        // Gives a park back: the record goes and, when the window is still out
+        // of sight, it is returned to the rect it was parked from. Chromium keeps
+        // its own idea of where the window is and never learns about the park, so
+        // a window it re-shows for the next video would otherwise open at the
+        // parking spot, off every monitor: a mini player that is running, audible,
+        // and impossible to find. Moving an invisible window is invisible, so this
+        // costs nothing on screen. A window the browser has already put somewhere
+        // visible is left exactly where it put it. Returns false when the window
+        // itself is gone.
+        public static bool Release(IntPtr h)
+        {
+            Win.RECT r;
+            if (!_parked.TryGetValue(h, out r)) return false;
+            _parked.Remove(h);
+            if (!Win.IsWindow(h)) return false;
+            // Visible and on a monitor means the browser placed it for the new
+            // session; the park is history and moving it now would be a jump on
+            // screen. Visible and still away at the parking spot is the broken
+            // case that has to be moved back.
+            if (Win.IsWindowVisible(h) && VisibleOnScreen(h)) return true;
+            Win.SetWindowPos(h, IntPtr.Zero, r.L, r.T, r.R - r.L, r.B - r.T, 0x0014); // NOZORDER | NOACTIVATE
+            return true;
+        }
+
         // Still a mini player we can bring back: alive, parked by us, and still
         // visible. Chromium hides a window whose session ended, so an invisible
         // parked window is a finished one.
@@ -832,7 +910,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.3'
+$script:Version = '1.5.4'
 
 $script:LatestVersion = $null
 
@@ -4992,11 +5070,49 @@ function Show-PlayerAgain {
         Set-PlayerHidden $h $false
         return $true
     }
-    # The session ended while it was out of sight. Let the window go quietly.
+    # The session ended while it was out of sight. Give the rect back so the next
+    # video from this handle opens where the player used to live, then let the
+    # window go quietly.
+    [void][PipFade.Finder]::Release($h)
+    $key = '0x{0:X}' -f $h.ToInt64()
+    $script:Known.Remove($key)
+    $script:Applied.Remove($key)
+    $script:SnapSeen.Remove($key)
     [PipFade.Finder]::Forget($h)
     $script:HiddenFor = [IntPtr]::Zero
     $script:Dirty = $true
     return $false
+}
+
+# A park belongs to one picture-in-picture session, and the browser reuses the
+# window for the next one. Parking moves the window off the desktop; Chromium
+# never learns about that move, so when it shows the window again for a new
+# video it shows it at the parking spot - off every monitor. The result was a
+# mini player that came back running and audible but invisible, and no key press
+# could get it on screen, because it was already parked as far as we knew.
+#
+# Two events mark the seam between sessions: the browser hiding its own window
+# when the video leaves picture-in-picture, and the browser showing it again for
+# the next one. Either is proof the park is stale, so the record is dropped and
+# the window is moved back to where it was before it was hidden - while it is
+# invisible, so nothing flashes on screen. What comes back is an ordinary Chromium
+# mini player, at the rect pipfade last had it at, ready to be adopted.
+function Release-Parked([IntPtr]$h) {
+    if ($h -eq [IntPtr]::Zero) { return $false }
+    if (-not [PipFade.Finder]::IsParked($h)) { return $false }
+    [void][PipFade.Finder]::Release($h)
+    $key = '0x{0:X}' -f $h.ToInt64()
+    # Nothing remembered about a parked window is true of the next session: the
+    # rect was the parking spot, and the strip was hidden with the player.
+    $script:Known.Remove($key)
+    $script:Applied.Remove($key)
+    $script:SnapSeen.Remove($key)
+    if ($script:StripFor -ne [IntPtr]::Zero -and ('0x{0:X}' -f $script:StripFor.ToInt64()) -eq $key) {
+        Dispose-Strip
+    }
+    if ($script:HiddenFor -eq $h) { $script:HiddenFor = [IntPtr]::Zero }
+    $script:Dirty = $true
+    return $true
 }
 
 # Toggle mode: one press hides, the next brings it back. Hold mode does nothing
@@ -5428,6 +5544,26 @@ function Apply-NewHandle([IntPtr]$h) {
 # One pass: find players, auto-apply to new ones, remember geometry as it
 # changes, and keep players above whatever took the foreground.
 function Step {
+    # Give back any park whose session has clearly gone. Three things say so: the
+    # window went invisible, which only the browser does to a player (we park,
+    # never hide), the window is visible again but back on a monitor, which means
+    # the browser placed it for a new video, or the handle is dead. What must not
+    # be released is the case parking exists for: the player we hid, still alive,
+    # still visible, still off screen.
+    #
+    # This is the backstop for a hide or show event that arrived before the hook
+    # could hear it. Without it, one missed event left the next video running off
+    # every monitor. It runs before the scan so a window it puts back is found and
+    # adopted in this same pass rather than sitting unstyled for a second.
+    foreach ($h in [PipFade.Finder]::ParkedHandles()) {
+        if (-not [PipFade.Finder]::IsParked($h)) { continue }
+        if ($h -eq $script:HiddenFor -and
+            [PipFade.Win]::IsWindow($h) -and
+            [PipFade.Win]::IsWindowVisible($h) -and
+            -not [PipFade.Finder]::VisibleOnScreen($h)) { continue }
+        [void](Release-Parked $h)
+    }
+
     $players = Get-Players
     $live = @{}
     $now = [DateTime]::UtcNow
@@ -6421,7 +6557,20 @@ try {
         if ($script:Watcher) {
             # process the whole queue; the sweep would eventually catch any we
             # skipped, but there is no reason to delay them by a second
-            foreach ($h in $script:Watcher.TakeShown()) { [void](Apply-NewHandle $h) }
+            foreach ($h in $script:Watcher.TakeShown()) {
+                # The browser showing a window we had parked is the next session
+                # starting on the same handle. Let the park go first, while the
+                # window is still where Chromium put it, so the adoption below
+                # sees a normal player rather than one standing off screen.
+                if ([PipFade.Finder]::IsParked($h)) { [void](Release-Parked $h) }
+                [void](Apply-NewHandle $h)
+            }
+            # A parked window going invisible is the browser ending its session.
+            # Releasing the park there returns the rect to open the next one at,
+            # and drops state that belongs to the session that just finished.
+            foreach ($h in $script:Watcher.TakeHidden()) {
+                if ([PipFade.Finder]::IsParked($h)) { [void](Release-Parked $h) }
+            }
             if ($script:Watcher.TakeForegroundMoved()) {
                 $script:ForeMoved = $true
                 $script:Dirty = $true

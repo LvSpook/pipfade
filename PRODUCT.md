@@ -57,6 +57,12 @@ running a script, not a mass-market installer audience.
 - A hidden player is parked past every monitor rather than hidden with
   `ShowWindow`, because the browser ends a picture-in-picture session by
   destroying its own window and cannot do that for a window it believes is gone.
+- A park is therefore only ever held for the session that made it. The browser
+  reuses one window for every mini player it opens, so a park outlives its session
+  unless it is given back: the next video would open at the parking spot, off every
+  monitor, playing and unreachable. The record is dropped when the browser hides a
+  parked window and when one shows up anywhere off the desktop, and the window is
+  returned to the rect it was parked from at the same time.
 - The optional companion userscript (`pipfade-companion.user.js`) is the one
   piece that runs inside the page: the window belongs to the browser, so only the
   page can hand it to a different `<video>`.
