@@ -3,6 +3,21 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.4
+
+Popping the video back out no longer brings the mini player back invisible.
+
+- **A hidden player comes back where you can see it.** Hiding works by parking the
+  window past every monitor rather than hiding it, so the browser can still end the
+  session itself - that part was right. But the browser reuses the same window for
+  the next video, and it still believed the window sat where it used to: the new
+  mini player opened at the parking spot, running and audible and off every screen,
+  with no key press able to reach it. The park is now given back the moment the
+  browser ends a session, and again if a window shows up anywhere off the desktop,
+  so what comes back is an ordinary player at the rect you last had it at.
+- **Hiding and unhiding in one session is untouched.** The player you hid is still
+  parked exactly as before; only a park whose session is over is released.
+
 ## What's New in v1.5.3
 
 Automatic snapping lands at the end of the drag, and opening the panel from the
