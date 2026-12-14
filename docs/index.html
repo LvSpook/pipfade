@@ -73,7 +73,11 @@
 <header class="hero" id="top">
   <div class="wrap hero-inner">
     <div class="preview">
-      <img src="banner.svg" alt="pipfade: a rounded frame that fades out towards its right edge, next to the word pipfade" width="1200" height="320">
+      <picture>
+        <source srcset="banner-light.svg" media="(prefers-color-scheme: light)">
+        <img class="banner-dark" src="banner.svg" alt="pipfade: a rounded frame that fades out towards its right edge, next to the word pipfade" width="1200" height="320">
+      </picture>
+      <img class="banner-light" src="banner-light.svg" alt="" width="1200" height="320">
     </div>
 
     <h1>Your mini player, <em>see-through</em></h1>
