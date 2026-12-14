@@ -3,7 +3,7 @@
 // @namespace    https://github.com/LvSpook/pipfade
 // @version      1.0.0
 // @description  When the video in the picture-in-picture window ends and the next one starts, the new video takes the window over instead of leaving a frozen last frame behind.
-// @author       Luke V
+// @author       LvSpook
 // @match        *://*/*
 // @grant        none
 // @run-at       document-idle
