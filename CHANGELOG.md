@@ -3,6 +3,21 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.5
+
+Start with Windows now survives moving the pipfade folder.
+
+- **The startup entry no longer stores the folder path.** It runs a small
+  locator kept at `%LOCALAPPDATA%\pipfade\start.ps1`, which first tries the
+  folder pipfade was last launched from, then searches Desktop, Documents,
+  Downloads, OneDrive, your user folder and fixed drives for `pipfade.ps1`.
+  Move the folder - or the whole drive - and login still finds it.
+- **Every launch refreshes the locator.** The remembered path is rewritten on
+  start, so after the first manual launch from a new spot login goes straight
+  there with no search.
+- **Old absolute-path entries repair themselves.** A startup entry left over
+  from an earlier version is rewritten the next time pipfade starts.
+
 ## What's New in v1.5.4
 
 Popping the video back out no longer brings the mini player back invisible.
