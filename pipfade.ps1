@@ -79,6 +79,7 @@ namespace PipFade
         [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr region, uint flags);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
         [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);
@@ -348,12 +349,25 @@ namespace PipFade
         // park has to be given back before the next video is popped out.
         List<IntPtr> _hidden = new List<IntPtr>();
         bool _foregroundMoved;
+        int _lastForeAt;
         // Every window that moved since the last call, not just the last one.
         // Recording only the latest loses a player the moment the clock in the
         // tray, a playing video or the caret repaints after it: those raise the
         // same event, and the caller then asks about a window that was never a
         // player and drops the drag entirely.
         List<IntPtr> _moved = new List<IntPtr>();
+        // Handles the caller currently tracks as players, handed over by
+        // WatchMove whenever the known set changes. The move hook consults
+        // this alongside IsPlayer: a tracked player that has just been
+        // dragged off its expected shape (say, resized past the detector's
+        // limits mid-drag) must not fall out of move tracking mid-gesture.
+        List<IntPtr> _players = new List<IntPtr>();
+
+        public void WatchMove(IntPtr[] handles)
+        {
+            _players.Clear();
+            if (handles != null) _players.AddRange(handles);
+        }
 
         public bool Start()
         {
@@ -375,14 +389,39 @@ namespace PipFade
             };
             _cbFore = delegate(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint th, uint ti)
             {
+                // Debounced in the hook itself: a game alt-tabulating through
+                // overlays or a browser cycling tabs fires this constantly,
+                // and each one used to schedule an unconditional raise plus a
+                // full pass. Coalesce to at most one flag per 500ms - a real
+                // cover still gets raised on the next sweep regardless.
+                int now = Environment.TickCount;
+                if (now - _lastForeAt < 500) return;
+                _lastForeAt = now;
                 _foregroundMoved = true;
             };
             // Drags and resizes arrive here. Only the window itself is interesting:
             // scroll bars and caret events would make this fire constantly.
+            //
+            // Filtered here, in the hook, rather than in the PowerShell loop:
+            // this event fires for every window on the desktop - the tray
+            // clock repainting, a caret blinking, a video resurfacing - and
+            // every one of those used to wake a full loop pass that then
+            // discovered the window was never a player. During a game, with
+            // overlays and the browser both busy, that was a steady drip of
+            // wasted passes competing with the game's own frames. IsPlayer
+            // is a dozen cheap native calls and usually bails on the class
+            // name, so the filtering is far cheaper than the passes it saves.
+            //
+            // Only known-player handles pass, plus a window the caller has
+            // not adopted yet (a player starts moving the moment it appears,
+            // before the first sweep has read it into the known list - see
+            // WatchMove). A window that is neither is not a player we track,
+            // and its moves are not news.
             _cbMove = delegate(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint th, uint ti)
             {
                 if (obj != (int)OBJID_WINDOW || child != 0) return;
                 if (hwnd == IntPtr.Zero) return;
+                if (!Finder.IsPlayer(hwnd) && !_players.Contains(hwnd)) return;
                 if (!_moved.Contains(hwnd))
                 {
                     // Bounded: a burst of windows must not grow this without limit.
@@ -660,9 +699,13 @@ namespace PipFade
             {
                 // The window was already layered when we found it - Chromium's
                 // own mini player is - so only the alpha is ours to clear. Its
-                // style belongs to the program that set it.
+                // style belongs to the program that set it. Repaint afterwards:
+                // a surface left on the faded frame keeps the old picture (or
+                // the old title) showing, which is exactly the stuck-title
+                // report - it only cleared once something forced a new paint.
                 Win.SetLayeredWindowAttributes(h, 0, 255, 0x2);
                 _faded.Remove(h);
+                Repaint(h);
                 return;
             }
 
@@ -682,11 +725,28 @@ namespace PipFade
             ex = Win.GetWindowLong(h, GWL_EXSTYLE);
             Win.SetWindowLong(h, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
             _faded.Remove(h);
+            // Same reasoning as the already-layered branch above: returning
+            // to opaque is a visible change, and the window should paint it
+            // now rather than whenever Chromium next feels like it.
+            Repaint(h);
         }
 
         public static void Move(IntPtr h, int x, int y, int w, int hh)
         {            if (!Win.IsWindow(h)) return;
             Win.SetWindowPos(h, IntPtr.Zero, x, y, w, hh, 0x14); // NOZORDER | NOACTIVATE
+        }
+
+        // Asks Chromium to repaint the whole client area. A PiP window whose
+        // video surface was invalidated without a following paint stays on its
+        // last frame - black where no frame was ever presented, and with the
+        // old title text still in the DWM surface where a new one was set. A
+        // full redraw paints the new frame and the new title at once, which
+        // is the "go fullscreen and back" reset without the trip.
+        public static void Repaint(IntPtr h)
+        {
+            if (!Win.IsWindow(h)) return;
+            // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW
+            Win.RedrawWindow(h, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100);
         }
 
         // WS_EX_TOPMOST can only be granted by SetWindowPos, not SetWindowLong.
@@ -910,7 +970,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.5'
+$script:Version = '1.5.6'
 
 $script:LatestVersion = $null
 
@@ -4628,11 +4688,24 @@ function Apply-ToPlayer($pip, [switch]$Force) {
 
     $key = '0x{0:X}' -f $h.ToInt64()
     $state = $script:Applied[$key]
-    if (-not $state -or $state.Alpha -ne $want -or $state.Click -ne $clicks) {
+    if (-not $state) {
+        # First touch of this window. A layered PiP surface that never gets a
+        # real paint sits black, and one whose title changed keeps showing
+        # the old text, until fullscreen forces Chromium to redraw. One full
+        # repaint on adoption, here, is that reset without the trip - and it
+        # fires once per player, never during a slider drag or a sweep.
         [PipFade.Finder]::ApplyAlpha($h, $want)
-        [PipFade.Finder]::SetClickThrough($h, $clicks)
-        $script:Applied[$key] = @{ Alpha = $want; Click = $clicks }
+        [PipFade.Finder]::Repaint($h)
+    } elseif ($state.Alpha -ne $want) {
+        [PipFade.Finder]::ApplyAlpha($h, $want)
+    } else {
+        # Alpha unchanged: nothing to restyle, but a click-through change
+        # still has to land.
     }
+    if (-not $state -or $state.Click -ne $clicks) {
+        [PipFade.Finder]::SetClickThrough($h, $clicks)
+    }
+    $script:Applied[$key] = @{ Alpha = $want; Click = $clicks }
 }
 
 function Set-LiveAlpha([int]$value) {
@@ -5484,8 +5557,15 @@ function Keep-PlayersOnTop($players) {
     $forced = $script:ForeMoved
     $script:ForeMoved = $false
     if ($forced) {
-        # give the app a moment to finish its fullscreen transition
+        # Give the new foreground app a moment to finish its transition before
+        # deciding anything - and then decide by looking, not by assuming.
+        # Raising unconditionally on every foreground change fought games:
+        # each alt-tab re-raised every player and re-asserted z-order over a
+        # fullscreen surface, which shows up as stutter while playing. The
+        # periodic path below already only raises a player that is actually
+        # covered, so a foreground change now just makes that check run soon.
         $script:RaiseAt = $now.AddMilliseconds(250)
+        $forced = $false
     }
 
     $due = ($script:RaiseAt -ne [DateTime]::MinValue -and $now -ge $script:RaiseAt)
@@ -5495,7 +5575,7 @@ function Keep-PlayersOnTop($players) {
     $me = [uint32]$PID
     $raised = $false
     foreach ($p in $players) {
-        if ($forced -or [PipFade.Finder]::IsCovered($p.Handle, $me)) {
+        if ([PipFade.Finder]::IsCovered($p.Handle, $me)) {
             [PipFade.Finder]::Raise($p.Handle)
             $raised = $true
         }
@@ -5705,6 +5785,13 @@ function Step {
     Update-Status $players.Count
     $script:Players = $players
     Sync-WatchRects
+    # Hand the move hook the current player set, so it can drop other
+    # windows' moves in C# instead of waking this loop for them. A window
+    # that closes drops out here on the next sweep, at the latest.
+    if ($script:Watcher) {
+        $handles = @($players | ForEach-Object { $_.Handle })
+        $script:Watcher.WatchMove([IntPtr[]]$handles)
+    }
 }
 
 

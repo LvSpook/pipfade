@@ -3,6 +3,31 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.6
+
+A player that opens black now paints, and playing a game alongside one costs less.
+
+- **A black mini player paints on its own.** A Chromium PiP surface that was
+  invalidated without a following paint stayed on its last frame — black where
+  no frame had been presented, and with the old video's title still showing
+  where a new one had been set — until fullscreen and back forced the redraw.
+  A player now gets one full repaint when pipfade first adopts it, and again
+  when fading is removed, so the new frame and title appear on their own.
+- **Switching apps no longer fights your game.** Every foreground change used
+  to raise every player unconditionally, re-asserting z-order over a fullscreen
+  game on each alt-tab. A switch now just schedules a look a quarter-second
+  later, and a player is only raised when something is actually covering it —
+  which a fullscreen game over the player still is, so it still comes to the
+  front. The switch signal itself is also coalesced in the hook, to at most
+  one flag per half second, instead of waking a pass per switch.
+- **Other windows' moves no longer wake the loop.** The move hook fires for
+  every window on the desktop — the tray clock repainting, a caret blinking, a
+  video resurfacing — and each one used to cost a full pass that then found
+  the window was never a player. The hook now drops non-player moves itself,
+  keeping only windows that pass the player test or are already tracked, so
+  during a game with overlays and a browser both busy there is no steady drip
+  of wasted passes competing with the game's frames.
+
 ## What's New in v1.5.5
 
 Start with Windows now survives moving the pipfade folder.
