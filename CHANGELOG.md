@@ -3,6 +3,19 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.7
+
+A fullscreen game keeps its focus, and the mini player waits its turn.
+
+- **The player no longer raises itself over a fullscreen app.** v1.5.6 kept a
+  covered player in front of a fullscreen game, but the game read each raise as
+  a cue to surrender focus — and then stopped accepting input, so the video
+  won the screen and the game lost the keyboard. The covered-check now leaves
+  a player under a fullscreen foreground app alone: no raise, no focus loss.
+  The moment that app stops being fullscreen or stops being foreground, the
+  player comes back in front as before. Borderless-windowed games fill their
+  monitor too and are treated the same way.
+
 ## What's New in v1.5.6
 
 A player that opens black now paints, and playing a game alongside one costs less.
@@ -16,10 +29,11 @@ A player that opens black now paints, and playing a game alongside one costs les
 - **Switching apps no longer fights your game.** Every foreground change used
   to raise every player unconditionally, re-asserting z-order over a fullscreen
   game on each alt-tab. A switch now just schedules a look a quarter-second
-  later, and a player is only raised when something is actually covering it —
-  which a fullscreen game over the player still is, so it still comes to the
-  front. The switch signal itself is also coalesced in the hook, to at most
-  one flag per half second, instead of waking a pass per switch.
+  later, and a player is only raised when something is actually covering it.
+  The switch signal itself is also coalesced in the hook, to at most
+  one flag per half second, instead of waking a pass per switch. (v1.5.7
+  refined this further: a fullscreen foreground app is not raised over at
+  all, because the raise itself cost it focus.)
 - **Other windows' moves no longer wake the loop.** The move hook fires for
   every window on the desktop — the tray clock repainting, a caret blinking, a
   video resurfacing — and each one used to cost a full pass that then found

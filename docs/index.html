@@ -141,7 +141,7 @@
             <li><strong>Type an exact number</strong>: click the percentage and enter it, in either place</li>
             <li><strong>Remember size and position</strong>: per player, not per app. The position always comes back; the size comes back re-cut to the shape of the video on screen, so a different shape gets the same area without black bars</li>
             <li><strong>Apply on open</strong>: a new player arrives already at your opacity</li>
-            <li><strong>Always on top</strong>: keeps the player above fullscreen apps</li>
+            <li><strong>Always on top</strong>: keeps the player above other windows — but never raises over a fullscreen app, so a game keeps its focus and its input</li>
             <li><strong>Frame lock</strong>: puts the player back if something moves it</li>
             <li><strong>Nudge and snap</strong>: arrow keys in steps you choose, a key or a moved edge for a flush landing</li>
             <li><strong>Remembers where you left it</strong>: the panel opens in the same spot next time</li>
@@ -455,11 +455,11 @@
           </ul>
         </div>
         <div class="card">
-          <h3><svg class="icon ico" aria-hidden="true"><use href="#i-window"/></svg> Exclusive fullscreen</h3>
+          <h3><svg class="icon ico" aria-hidden="true"><use href="#i-window"/></svg> Fullscreen apps</h3>
           <ul>
-            <li>Always on top wins inside the normal window stack.</li>
-            <li>A game in exclusive fullscreen owns the display and cannot be drawn over by any normal window.</li>
-            <li>Use its borderless-windowed mode instead.</li>
+            <li>Always on top wins inside the normal window stack — every window except a fullscreen foreground app, which pipfade deliberately never raises over.</li>
+            <li>Raising over a fullscreen game would cost it focus and input, so the player waits underneath until the game stops being fullscreen or foreground, then comes back.</li>
+            <li>A game in exclusive fullscreen owns the display and cannot be drawn over by any normal window. Borderless-windowed games fill their monitor too and are treated the same way.</li>
           </ul>
         </div>
         <div class="card">

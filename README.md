@@ -63,7 +63,7 @@ remember exactly how you left it.
 - Every gap on the bar is clickable, so a near miss is still a press
 - Never takes focus, so the video keeps playing
 - Click-through, so clicks reach the window behind
-- Always on top, even over fullscreen games and video
+- Always on top — but never steals focus from a fullscreen game
 
 **Set up your way**
 

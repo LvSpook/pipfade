@@ -74,6 +74,7 @@ namespace PipFade
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint k, byte a, uint f);
         [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
@@ -766,6 +767,36 @@ namespace PipFade
                 0x0001 | 0x0002 | 0x0010); // NOSIZE | NOMOVE | NOACTIVATE
         }
 
+        // True when the foreground window fills its whole monitor. Such an
+        // app - a fullscreen game above all - treats any window raised over
+        // it as a reason to drop its own focus, which from the player's side
+        // looks like the game stops accepting input. Raising over it wins
+        // the pixels and loses the game, so the covered-check leaves a
+        // covered player under a fullscreen foreground app alone: the
+        // player still comes back the moment the app stops being fullscreen
+        // or stops being foreground. A borderless-windowed game fills its
+        // monitor too and is treated the same way - there is no reliable
+        // way to tell the two apart from the window alone, and sparing the
+        // exclusive-fullscreen case is worth more than the borderless one.
+        // The check is keyed on the foreground window rather than any
+        // covering window, because only the foreground app loses input.
+        public static bool ForegroundIsFullscreen()
+        {
+            IntPtr fg = Win.GetForegroundWindow();
+            if (fg == IntPtr.Zero || !Win.IsWindowVisible(fg)) return false;
+            Win.RECT r;
+            if (!Win.GetWindowRect(fg, out r)) return false;
+            IntPtr mon = Win.MonitorFromWindow(fg, 2); // MONITOR_DEFAULTTONEAREST
+            if (mon == IntPtr.Zero) return false;
+            Win.MONITORINFO mi = new Win.MONITORINFO();
+            mi.cbSize = Marshal.SizeOf(typeof(Win.MONITORINFO));
+            if (!Win.GetMonitorInfo(mon, ref mi)) return false;
+            // Two pixels of tolerance: DWM frames and borders can shave a
+            // pixel or two off a true fullscreen rect.
+            return r.L <= mi.rcMonitor.L + 2 && r.T <= mi.rcMonitor.T + 2 &&
+                   r.R >= mi.rcMonitor.R - 2 && r.B >= mi.rcMonitor.B - 2;
+        }
+
         // Hiding a player by parking it off the desktop instead of with SW_HIDE.
         //
         // The mini player window belongs to the browser, and the browser ends it
@@ -970,7 +1001,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.6'
+$script:Version = '1.5.7'
 
 $script:LatestVersion = $null
 
@@ -4681,7 +4712,7 @@ function Apply-ToPlayer($pip, [switch]$Force) {
         }
     }
 
-    if ($cfg.KeepOnTop) { [PipFade.Finder]::Raise($h) }
+    if ($cfg.KeepOnTop -and -not [PipFade.Finder]::ForegroundIsFullscreen()) { [PipFade.Finder]::Raise($h) }
 
     $want = if ($cfg.AutoApply -or $Force) { $cfg.Alpha } else { 255 }
     $clicks = if ($cfg.AutoApply -or $Force) { [bool]$cfg.ClickThrough } else { $false }
@@ -5572,6 +5603,15 @@ function Keep-PlayersOnTop($players) {
     if (-not $due -and ($now - $script:LastRaise).TotalMilliseconds -gt 2000) { $due = $true }
     if (-not $due) { return }
 
+    # A fullscreen foreground app is never raised over, even when it covers
+    # the player (which it usually does). The raise itself is NOACTIVATE, but
+    # a fullscreen game still reads a topmost window appearing over it as a
+    # cue to surrender focus, and then input stops reaching it - the exact
+    # report v1.5.6 traded one problem for. Skipping here leaves the player
+    # under the game until the game stops being fullscreen or foreground,
+    # at which point the next check raises it back as before.
+    if ([PipFade.Finder]::ForegroundIsFullscreen()) { $script:LastRaise = $now; $script:RaiseAt = [DateTime]::MinValue; return }
+
     $me = [uint32]$PID
     $raised = $false
     foreach ($p in $players) {
@@ -5915,7 +5955,9 @@ function Invoke-Hotkey([string]$action) {
             $script:Config.KeepOnTop = -not $script:Config.KeepOnTop
             Request-Save
             if ($script:Config.KeepOnTop) {
-                foreach ($p in @(Get-Players)) { [PipFade.Finder]::Raise($p.Handle) }
+                if (-not [PipFade.Finder]::ForegroundIsFullscreen()) {
+                    foreach ($p in @(Get-Players)) { [PipFade.Finder]::Raise($p.Handle) }
+                }
                 $script:LastRaise = [DateTime]::UtcNow
             }
         }
@@ -6193,7 +6235,9 @@ function Show-Panel {
             $script:Config.KeepOnTop = $script:Panel.KeepTopSwitch.On
             Save-Config $script:Config
             if ($script:Config.KeepOnTop) {
-                foreach ($p in @(Get-Players)) { [PipFade.Finder]::Raise($p.Handle) }
+                if (-not [PipFade.Finder]::ForegroundIsFullscreen()) {
+                    foreach ($p in @(Get-Players)) { [PipFade.Finder]::Raise($p.Handle) }
+                }
                 $script:LastRaise = [DateTime]::UtcNow
             }
         })
