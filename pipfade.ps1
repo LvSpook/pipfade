@@ -1001,7 +1001,8 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.7'
+$script:Version = '1.5.8'
+
 
 $script:LatestVersion = $null
 
@@ -4667,6 +4668,19 @@ $script:HiddenFor   = [IntPtr]::Zero         # player hidden by us, if any
 $script:HoldActive  = $false   # hide hotkey is being held down
 $script:HideVk      = 0        # virtual key of the hide hotkey, for hold mode
 $script:SaveDue     = $false   # settings changed; write them on the next pass
+$script:RepaintDue  = @{}      # hwnd key -> the moment a just-adopted player is due its settled repaint
+# The keys of $script:RepaintDue, as an array that is truly empty when the
+# table is. @($table.Keys) is NOT that: wrapping an empty collection gives
+# one $null element, and indexing the table with it throws. Copy without
+# wrapping instead - the callers iterate the result directly.
+function Get-DueKeys {
+    $list = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in $script:RepaintDue.Keys) { $list.Add([string]$k) }
+    return ,$list.ToArray()
+}
+# Set when that moment comes due, so one pass in the loop can paint before
+# it goes looking for what changed. Cleared by the pass that reads it.
+$script:RepaintNow  = $false
 
 function Get-Players {
     if ($script:Pinned -ne [IntPtr]::Zero -and [PipFade.Win]::IsWindow($script:Pinned)) {
@@ -4727,6 +4741,15 @@ function Apply-ToPlayer($pip, [switch]$Force) {
         # fires once per player, never during a slider drag or a sweep.
         [PipFade.Finder]::ApplyAlpha($h, $want)
         [PipFade.Finder]::Repaint($h)
+        # That first repaint races the browser: called the instant the window
+        # shows, it can land before Chromium has presented the first video
+        # frame, and RDW_ERASE then paints a black background that nothing
+        # follows. So a just-adopted player also gets delayed repaints once
+        # the video's first frame and final size have had time to settle -
+        # see Step-Repaints. Two is enough: the first frame alone can take
+        # the better part of a second to arrive on a cold tab.
+        $script:RepaintDue[$key] = [DateTime]::UtcNow.AddMilliseconds(350)
+        $script:RepaintDue["$key#2"] = [DateTime]::UtcNow.AddMilliseconds(1200)
     } elseif ($state.Alpha -ne $want) {
         [PipFade.Finder]::ApplyAlpha($h, $want)
     } else {
@@ -5661,9 +5684,30 @@ function Apply-NewHandle([IntPtr]$h) {
     return $true
 }
 
+# Fires the delayed repaints a just-adopted player is owed (see Apply-ToPlayer).
+# Runs before the position comparison in Step, the same way the snap deadline
+# does: the loop only reaches here because a due time arrived, and painting is
+# all there is to do. A player that has gone by the time its repaint falls due
+# is simply dropped - painting a dead handle would do nothing anyway.
+function Step-Repaints {
+    if (-not $script:RepaintNow) { return }
+    $script:RepaintNow = $false
+    $dueKeys = Get-DueKeys
+    if ($dueKeys.Length -eq 0) { return }
+    foreach ($dueKey in $dueKeys) {
+        if ($script:RepaintDue[$dueKey] -gt [DateTime]::UtcNow) { continue }
+        $base = $dueKey -replace '#2$', ''
+        $script:RepaintDue.Remove($dueKey)
+        if (-not $script:Known.ContainsKey($base)) { continue }
+        $h = [IntPtr]::new([Convert]::ToInt64($base.Substring(2), 16))
+        if ([PipFade.Finder]::IsPlayer($h)) { [PipFade.Finder]::Repaint($h) }
+    }
+}
+
 # One pass: find players, auto-apply to new ones, remember geometry as it
 # changes, and keep players above whatever took the foreground.
 function Step {
+    Step-Repaints
     # Give back any park whose session has clearly gone. Three things say so: the
     # window went invisible, which only the browser does to a player (we park,
     # never hide), the window is visible again but back on a monitor, which means
@@ -5803,6 +5847,11 @@ function Step {
             }
             $script:Known.Remove($key)
             $script:Applied.Remove($key)
+            # A player that is gone owes no settled repaint; leaving the
+            # entry behind would paint some later window that reuses the
+            # handle number.
+            $script:RepaintDue.Remove($key)
+            $script:RepaintDue.Remove("$key#2")
             # The last-seen shape is per handle; without this a session that
             # opens and closes players all evening would keep a stale entry for
             # every one of them, and handle numbers get reused.
@@ -6745,6 +6794,19 @@ try {
             $left = ($script:SnapAt - [DateTime]::UtcNow).TotalMilliseconds
             $wait = [int][Math]::Max(16, [Math]::Min(260, $left + 20))
         }
+        # A settled repaint has to land near its moment too, or the black
+        # frame a just-opened player draws waits until the next message or
+        # the three-second sweep to be painted over. The list is copied and
+        # counted, not wrapped in @(): @() around an empty key collection
+        # gives one $null element, which then indexes the (empty) map and
+        # throws before a single player has been adopted.
+        $dueKeys = Get-DueKeys
+        if ($dueKeys.Length -gt 0) {
+            foreach ($dueKey in $dueKeys) {
+                $left = ($script:RepaintDue[$dueKey] - [DateTime]::UtcNow).TotalMilliseconds
+                $wait = [int][Math]::Max(16, [Math]::Min($wait, $left + 20))
+            }
+        }
         # Two different waits, because they do different jobs. While something is
         # happening the loop must come back the moment a message arrives (a click
         # on the bar, a key going up), so it waits on the message queue. While
@@ -6827,7 +6889,21 @@ try {
             $script:SnapAt = [DateTime]::MinValue
             $script:SnapNow = $true
         }
-        if ($script:Dirty -or $sweepDue -or $raiseDue -or $snapDue) {
+        # A settled repaint is due when its earliest moment has passed. The
+        # pass paints every entry that is due, so a player opened a moment
+        # later than another still gets both of its repaints on time.
+        # Named $repaintIsDue, never $repaintDue: PowerShell names are
+        # case-insensitive, so $repaintDue here would overwrite the
+        # $script:RepaintDue table with a Boolean before the first pass ran.
+        $repaintIsDue = $false
+        $dueKeys = Get-DueKeys
+        if ($dueKeys.Length -gt 0) {
+            foreach ($dueKey in $dueKeys) {
+                if ($now -ge $script:RepaintDue[$dueKey]) { $repaintIsDue = $true; break }
+            }
+        }
+        if ($repaintIsDue) { $script:RepaintNow = $true }
+        if ($script:Dirty -or $sweepDue -or $raiseDue -or $snapDue -or $repaintIsDue) {
             $script:Dirty = $false
             $script:LastFull = $now
             Step

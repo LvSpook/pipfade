@@ -3,6 +3,18 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.8
+
+A player that opens black paints once the video is actually on screen.
+
+- **The black-player repaint now waits for the video.** The repaint added in
+  v1.5.6 fired the instant a player appeared - on a first PiP creation that
+  can be before Chromium has presented the first frame, so the erase painted
+  black and nothing followed. A newly adopted player now also gets repaints
+  a short moment and a longer moment after adoption, once the first frame
+  and the final size have settled. Still once per player, never during a
+  slider drag.
+
 ## What's New in v1.5.7
 
 A fullscreen game keeps its focus, and the mini player waits its turn.
