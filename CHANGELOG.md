@@ -3,6 +3,20 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.9
+
+Start with Windows no longer quietly turns itself off.
+
+- **The Start with Windows choice is saved, and the entry rebuilds itself.**
+  Whether pipfade joined you at sign-in used to be nothing more than whether
+  its Startup files happened to still be there. If anything removed them -
+  a cleaner, a copy of the folder to another machine, the move that created
+  this project - the choice silently became "off" and nothing put it back.
+  The choice is now saved in the settings like every other one, and every
+  launch re-checks the Startup entry and locator, rebuilding either that
+  could not be found. A settings file from before the choice was saved is
+  adopted if its entry still exists, so nobody has to switch it on again.
+
 ## What's New in v1.5.8
 
 A player that opens black paints once the video is actually on screen.

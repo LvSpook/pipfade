@@ -1001,7 +1001,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.8'
+$script:Version = '1.5.9'
 
 
 $script:LatestVersion = $null
@@ -1044,6 +1044,13 @@ function New-DefaultConfig {
         # Off by default: a first run that shows nothing looks like a failed
         # launch, and the panel is how someone finds out what the app does.
         StartMinimised   = $false
+        # Whether pipfade joins you at sign-in. Saved like every other choice
+        # here, because the Startup files alone cannot be the record: anything
+        # that removes them - a cleaner, copying the folder to another PC, an
+        # over-eager uninstall sweep - would silently turn the choice off and
+        # nothing would ever put it back. With the choice saved, every launch
+        # re-checks the files and rebuilds a missing entry, locator and all.
+        StartAtLogin     = $false
         # How far one arrow press moves a player once Ctrl+Alt+M has armed them.
         # One pixel is the right default: the point of nudging is a correction
         # too small to make with the mouse. Shift is ten presses at once, so a
@@ -1127,7 +1134,7 @@ function Get-Config {
     } catch {
         return $cfg
     }
-    foreach ($name in @('Alpha', 'ClickThrough', 'AutoApply', 'RememberGeometry', 'HoverControls', 'KeepOnTop', 'Locked', 'SnapAuto', 'StartMinimised', 'PanelX', 'PanelY', 'NudgeStep')) {
+    foreach ($name in @('Alpha', 'ClickThrough', 'AutoApply', 'RememberGeometry', 'HoverControls', 'KeepOnTop', 'Locked', 'SnapAuto', 'StartMinimised', 'StartAtLogin', 'PanelX', 'PanelY', 'NudgeStep')) {
         if ($null -ne $raw.PSObject.Properties[$name]) { $cfg.$name = $raw.$name }
     }
     if ($raw.PSObject.Properties['HideMode'] -and $raw.HideMode) {
@@ -1181,6 +1188,16 @@ function Get-Config {
         $cfg.Geometry = $g
     }
     $cfg.Alpha = [Math]::Max($MIN_ALPHA, [Math]::Min($MAX_ALPHA, [int]$cfg.Alpha))
+    # A config with no StartAtLogin was written before the choice was saved at
+    # all. Its Startup files, if they are still there, were the record then -
+    # so an existing entry counts as the choice having been made, and it is
+    # adopted (and written back on the next save) rather than thrown away.
+    # The path is composed here, not read from $script:StartupVbs, because at
+    # load time that variable has not been assigned yet.
+    if ($null -eq $raw.PSObject.Properties['StartAtLogin']) {
+        $startupDir = [Environment]::GetFolderPath('Startup')
+        if (Test-Path (Join-Path $startupDir 'pipfade.vbs')) { $cfg.StartAtLogin = $true }
+    }
     return $cfg
 }
 
@@ -5130,7 +5147,7 @@ function Sync-Panel {
         [bool]$script:Config.RememberGeometry,
         [bool]$script:Config.AutoApply,
         [bool]$script:Config.KeepOnTop,
-        (Test-StartAtLogin),
+        [bool]$script:Config.StartAtLogin,
         [bool]$script:Config.HoverControls,
         ($script:Config.HideMode -eq 'hold'),
         [bool]$script:Config.Locked,
@@ -5282,6 +5299,7 @@ function Reset-Everything {
     foreach ($p in @(Get-Players)) { [PipFade.Finder]::Restore($p.Handle) }
     $script:Config.Alpha = 255
     $script:Config.ClickThrough = $false
+    $script:Config.StartAtLogin = $false
     $script:Config.Geometry = @{}
     # The link promises to reset the panel's position too, so the sentinel goes
     # back in and the window is put in the middle while the file is written.
@@ -5292,6 +5310,10 @@ function Reset-Everything {
         $script:Panel.Location = [System.Drawing.Point]::new(
             [int]($v.Left + ($v.Width - 360) / 2), [int]($v.Top + ($v.Height - 470) / 2))
     }
+    # Reset everything means the startup entry goes too - the choice is
+    # saved as off above, and the files are removed here to match, or the
+    # next launch would rebuild what reset just took away.
+    Disable-StartAtLogin
     Save-Config $script:Config
     $script:Applied = @{}
     $script:Known = @{}
@@ -6292,8 +6314,15 @@ function Show-Panel {
         })
         $panel.StartupSwitch.add_Toggled({
             if ($script:Syncing) { return }
-            if ($script:Panel.StartupSwitch.On) {
+            # The choice is saved first, then the files follow it. Saving is
+            # what makes the choice survive anything deleting the Startup
+            # entry later: the next launch reads it back and rebuilds.
+            $script:Config.StartAtLogin = [bool]$script:Panel.StartupSwitch.On
+            [void](Save-Config $script:Config)
+            if ($script:Config.StartAtLogin) {
                 if (-not (Enable-StartAtLogin)) {
+                    $script:Config.StartAtLogin = $false
+                    [void](Save-Config $script:Config)
                     $script:Panel.SetStatus('could not add to startup', $true)
                 }
             } else {
@@ -6743,8 +6772,12 @@ Write-Launcher
 
 # Refresh the startup locator on every launch while Start with Windows is on, so
 # it knows the current folder as its first guess and its last-root copy is never
-# stale after a move.
-if (Test-Path $script:StartupVbs) { [void](Enable-StartAtLogin) }
+# stale after a move. The saved choice, not the files, says whether it is on:
+# if a cleaner swept the Startup entry and the locator away, the choice is
+# still in the config, and this launch quietly builds both again - which is
+# the whole point of saving the choice instead of guessing from the files.
+# (Enable-StartAtLogin is also what refreshes the locator after a move.)
+if ($script:Config.StartAtLogin) { [void](Enable-StartAtLogin) }
 
 # One request per launch, on a background task, so a slow or absent network
 # never delays the window appearing.
