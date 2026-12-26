@@ -1001,7 +1001,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.9'
+$script:Version = '1.5.12'
 
 
 $script:LatestVersion = $null
@@ -6548,12 +6548,22 @@ function Save-Keys {
 # A startup shortcut runs the script through wscript so no console window flashes.
 $script:StartupDir = [Environment]::GetFolderPath('Startup')
 $script:StartupVbs = Join-Path $script:StartupDir 'pipfade.vbs'
-# The Startup entry only knows this fixed locator, never the app folder itself,
-# so the app can be moved anywhere (another folder, another drive) and login
-# still finds it. The locator remembers the last root, then searches for
-# pipfade.ps1 if that copy is gone.
+# The Startup entry must never depend on a helper stored in a folder a second
+# program might sweep. An earlier design pointed the .vbs at a locator script
+# under %LOCALAPPDATA%\pipfade and that locator kept vanishing between
+# sign-ins (the Startup entry itself survived), so login fired at nothing.
+# So the entry now does the simplest readable thing: it asks the app folder
+# where the app lives (a one-line pointer written beside pipfade.ps1) and
+# starts that path directly. A plain -File path, no encoded payload - an
+# earlier encoded-command variant was treated as malware by antivirus and
+# blocked outright. If the pointer file is gone too, the entry falls back to
+# this folder's last known path baked into the .vbs, then does nothing; the
+# next manual launch rewrites both. Nothing under AppData is load-bearing.
 $script:LocatorDir  = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'pipfade'
 $script:LocatorPs1  = Join-Path $script:LocatorDir 'start.ps1'
+# The pointer the Startup entry reads at sign-in. It lives beside the script,
+# never in AppData, and holds only the folder itself ('.' = right here).
+$script:PointerPath = Join-Path $script:Root 'pipfade.path.txt'
 
 function Test-StartAtLogin {
     return (Test-Path $script:StartupVbs)
@@ -6616,16 +6626,34 @@ if ($scriptPath) {
 }
 '@
     $locator = $locator.Replace('@LASTROOT@', $lastRoot)
-    $lines = @(
-        'Set sh = CreateObject("WScript.Shell")',
-        'sh.Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File """ & sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\pipfade\start.ps1") & """", 0, False'
-    )
+    # The entry itself stays tiny and readable: ask the pointer file where
+    # the app lives, then start it by plain path. An encoded-command variant
+    # of this was blocked by antivirus as a malware signature, so there is
+    # deliberately nothing encoded, hidden or generated at sign-in.
+    $pointer = $script:PointerPath.Replace('"', '""')
+    $fallback = $script:Root.Replace('"', '""')
+    # Each element is built with -f, never concatenation inside @( ... ):
+    # in an array literal a comma list followed by + binds as ONE expression
+    # (((a, b) + c), d), collapsing the whole entry into one joined string
+    # whose quote-newline-quote breaks at line 3 with an unterminated string.
+    $lines = @()
+    $lines += 'Set sh = CreateObject("WScript.Shell")'
+    $lines += 'Set fso = CreateObject("Scripting.FileSystemObject")'
+    $lines += 'root = "{0}"' -f $fallback.Trim()
+    $lines += 'ptr = "{0}"' -f $pointer.Trim()
+    $lines += 'If fso.FileExists(ptr) Then'
+    $lines += '    Set f = fso.OpenTextFile(ptr, 1)'
+    $lines += '    line = Trim(f.ReadLine)'
+    $lines += '    f.Close'
+    $lines += '    If Len(line) > 0 Then root = line'
+    $lines += 'End If'
+    $lines += 'script = root & "\pipfade.ps1"'
+    $lines += 'If fso.FileExists(script) Then sh.Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File """ & script & """", 0, False'
     try {
-        if (-not (Test-Path -LiteralPath $script:LocatorDir)) {
-            [void](New-Item -ItemType Directory -Path $script:LocatorDir -Force)
-        }
-        Set-Content -LiteralPath $script:LocatorPs1 -Value $locator -Encoding UTF8
+        Set-Content -LiteralPath $script:PointerPath -Value $script:Root -Encoding ASCII
         ($lines -join "`r`n") | Set-Content -LiteralPath $script:StartupVbs -Encoding ASCII
+        # Clear the old AppData locator if a previous version left one behind.
+        if (Test-Path -LiteralPath $script:LocatorPs1) { Remove-Item -LiteralPath $script:LocatorPs1 -Force }
         return $true
     } catch {
         Write-Warning "could not enable start at login: $($_.Exception.Message)"
@@ -6636,6 +6664,7 @@ if ($scriptPath) {
 function Disable-StartAtLogin {
     if (Test-Path -LiteralPath $script:StartupVbs) { Remove-Item -LiteralPath $script:StartupVbs -Force }
     if (Test-Path -LiteralPath $script:LocatorPs1) { Remove-Item -LiteralPath $script:LocatorPs1 -Force }
+    if (Test-Path -LiteralPath $script:PointerPath) { Remove-Item -LiteralPath $script:PointerPath -Force }
 }
 
 # The file you double-click has no icon of its own: Windows always draws a .vbs

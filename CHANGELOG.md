@@ -3,6 +3,34 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.12
+
+Start with Windows, take three: plain and readable.
+
+- **The Startup entry is a tiny readable pointer-chaser.** The previous
+  entry embedded its search as an encoded command. Antivirus treats exactly
+  that shape - hidden launcher, encoded payload - as malware and blocked
+  the file outright. The entry is now a plain script a human can read at a
+  glance: it reads a one-line pointer kept beside the app and starts
+  pipfade.ps1 by path. No encoding, no AppData helper to be swept away - and
+  the entry itself is built line by line, after a generation bug folded it
+  into one mangled string that Windows Script Host refused to parse. (The
+  pointer design first shipped briefly as 1.5.11, which had that bug and
+  never reached a release.)
+
+## What's New in v1.5.10
+
+Start with Windows works even when a cleaner sweeps AppData.
+
+- **The Startup entry no longer depends on a helper file.** The entry used
+  to point at a small locator script stored under %LOCALAPPDATA%\pipfade.
+  On machines where a cleaner periodically empties files there, the entry
+  survived but the locator did not, so sign-in fired at nothing and pipfade
+  never appeared. The entry now carries the search itself - last-known
+  folder first, then the usual homes, then a bounded drive search - so
+  there is no helper left to lose. Existing setups heal automatically on
+  the next launch.
+
 ## What's New in v1.5.9
 
 Start with Windows no longer quietly turns itself off.
