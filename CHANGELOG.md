@@ -3,6 +3,16 @@
 All notable changes to pipfade are recorded here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## What's New in v1.5.13
+
+While a fullscreen game is in front, pipfade now leaves the desktop alone.
+
+- **The periodic sweep waits out fullscreen play.** Every few seconds pipfade
+  used to re-scan every window on the desktop and re-check the player z-order.
+  With a mini player open during a game that showed up as hitching. If the
+  foreground window fills its monitor, the sweep now defers: raises, snaps and
+  repaints stay pending and run together the moment you leave the game.
+
 ## What's New in v1.5.12
 
 Start with Windows, take three: plain and readable.

@@ -1001,7 +1001,7 @@ namespace PipFade
 # ------------------------------------------------------------------- version
 # The one number that has to agree with the git tag. It is only used to answer
 # "is there a newer one than this": nothing else in the app reads it.
-$script:Version = '1.5.12'
+$script:Version = '1.5.13'
 
 
 $script:LatestVersion = $null
@@ -6965,7 +6965,19 @@ try {
             }
         }
         if ($repaintIsDue) { $script:RepaintNow = $true }
-        if ($script:Dirty -or $sweepDue -or $raiseDue -or $snapDue -or $repaintIsDue) {
+        $wantStep = ($script:Dirty -or $sweepDue -or $raiseDue -or $snapDue -or $repaintIsDue)
+        # While a fullscreen app is in front, leave the desktop alone entirely.
+        # The sweep enumerates every window on the desktop and walks the z-order,
+        # and doing that every few seconds over a fullscreen game is what showed
+        # up as hitching while playing with a player open. Nothing is lost by
+        # waiting: Dirty, the raise deadline, SnapNow and the repaint list all stay
+        # pending, LastFull is not touched, and the first pass after the game stops
+        # being fullscreen runs the whole backlog at once.
+        $overFullscreen = $false
+        if ($wantStep) {
+            try { $overFullscreen = [bool][PipFade.Finder]::ForegroundIsFullscreen() } catch { $overFullscreen = $false }
+        }
+        if ($wantStep -and -not $overFullscreen) {
             $script:Dirty = $false
             $script:LastFull = $now
             Step
